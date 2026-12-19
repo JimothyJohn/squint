@@ -296,3 +296,44 @@ fn report_with_a_malformed_expected_file_does_not_pass() {
     let o = squint(&["file", "--report", "images/label.png"], dir.path());
     assert_ne!(o.status.code(), Some(0), "{}", describe(&o));
 }
+
+/// README: Telepen is not decoded. A Telepen-only image, intact or with the
+/// two round-1 damages (black scratch: panicked; right fifth torn: read as
+/// UPCE), gives a record with no symbols and exit 0.
+#[test]
+fn file_on_telepen_images_reports_no_symbols() {
+    use render::*;
+    let dir = TempDir::new("file-telepen");
+    let sym = render_case(&TELEPEN, 3);
+    let (w, h) = sym.dimensions();
+    let mut scratched = sym.clone();
+    let mut torn = sym.clone();
+    for x in 0..w {
+        for y in h / 2 - 2..h / 2 + 2 {
+            scratched.put_pixel(x, y, image::Luma([0]));
+        }
+        if x >= w * 4 / 5 {
+            for y in 0..h {
+                torn.put_pixel(x, y, image::Luma([255]));
+            }
+        }
+    }
+    let names = ["intact.png", "scratched.png", "torn.png"];
+    for (name, s) in names.iter().zip([&sym, &scratched, &torn]) {
+        let mut img = canvas(w + 200, h + 200, 240);
+        paste(&mut img, s, 100, 100);
+        save(&img, &dir.join(name));
+    }
+    let o = squint(&["file", names[0], names[1], names[2]], dir.path());
+    assert!(o.status.success(), "{}", describe(&o));
+    assert!(
+        !String::from_utf8_lossy(&o.stderr).contains("panicked"),
+        "{}",
+        describe(&o)
+    );
+    let recs = jsonl(&String::from_utf8_lossy(&o.stdout));
+    assert_eq!(recs.len(), 3, "{}", describe(&o));
+    for (r, name) in recs.iter().zip(names) {
+        assert_eq!(r["symbols"], serde_json::json!([]), "{name}: {r}");
+    }
+}

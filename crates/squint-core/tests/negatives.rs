@@ -216,7 +216,6 @@ fn diagonally_spliced_codes_never_report_a_mixture() {
         (F::ITF, "ITF", "11111111111111", "22222222222222"),
         (F::CODE_128, "Code128", "AAAAAAAAAA", "BBBBBBBBBB"),
         (F::CODE_93, "Code93", "AAAAAAAA", "BBBBBBBB"),
-        (F::TELEPEN, "Telepen", "AAAAAAAA", "BBBBBBBB"),
     ];
     for (fmt, name, ta, tb) in pairs {
         let a = render(fmt, ta, 3, 80, 6);

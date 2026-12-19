@@ -1,6 +1,7 @@
 //! Round-trip: render each symbology the README names (where rxing can encode
 //! it), decode, and check the exact text, the README's symbology name, a known
-//! pass name, and a bounding box around what was drawn.
+//! pass name, and a bounding box around what was drawn (for 1D: the bars, not
+//! the quiet zones). Telepen, renderable but unsupported, decodes to nothing.
 //!
 //! Spec: README "Scan record" (symbology names, `variant`), CLAUDE.md design
 //! principles ("decoded symbols are exact or absent").
@@ -37,7 +38,13 @@ fn variant_names() -> Vec<&'static str> {
 
 /// Every symbol must carry an accepted text for its case and a known variant;
 /// returns a description of anything wrong.
-fn check_exact(got: &[Symbol], c: &Case, ink: [u32; 4], img: &GrayImage) -> Vec<String> {
+fn check_exact(
+    got: &[Symbol],
+    c: &Case,
+    ink: [u32; 4],
+    img: &GrayImage,
+    module: u32,
+) -> Vec<String> {
     let mut errs = Vec::new();
     if got.len() != 1 {
         errs.push(format!(
@@ -67,10 +74,16 @@ fn check_exact(got: &[Symbol], c: &Case, ink: [u32; 4], img: &GrayImage) -> Vec<
         if x + w > img.width() || y + h > img.height() {
             errs.push(format!("{}: bbox {:?} leaves the frame", c.name, s.bbox));
         }
-        let margin = ink[2].max(ink[3]) / 2;
+        // A 1D box is the bars themselves, not the quiet zones; a 2D box
+        // must at least sit near the symbol.
+        let margin = if c.is_2d {
+            ink[2].max(ink[3]) / 2
+        } else {
+            bars_slack(module)
+        };
         if !contains(grow(ink, margin), s.bbox, 0) {
             errs.push(format!(
-                "{}: bbox {:?} is far larger than the drawn symbol {:?}",
+                "{}: bbox {:?} is larger than the drawn symbol {:?} (slack {margin} px)",
                 c.name, s.bbox, ink
             ));
         }
@@ -85,7 +98,7 @@ fn every_renderable_symbology_round_trips() {
         let sym = render_case(c, 3);
         let (img, ink) = scene_with(&sym, sym.width() + 200, sym.height() + 160, 100, 80);
         let got = run(&img, Mode::Exhaustive);
-        errs.extend(check_exact(&got, c, ink, &img));
+        errs.extend(check_exact(&got, c, ink, &img, 3));
     }
     assert!(errs.is_empty(), "{}", errs.join("\n"));
 }
@@ -97,7 +110,7 @@ fn every_renderable_symbology_round_trips_in_fallback_mode() {
         let sym = render_case(c, 3);
         let (img, ink) = scene_with(&sym, sym.width() + 200, sym.height() + 160, 100, 80);
         let got = run(&img, Mode::Fallback);
-        errs.extend(check_exact(&got, c, ink, &img));
+        errs.extend(check_exact(&got, c, ink, &img, 3));
     }
     assert!(errs.is_empty(), "{}", errs.join("\n"));
 }
@@ -125,7 +138,7 @@ fn symbols_off_centre_in_a_large_frame() {
             let (img, ink) = scene_with(&sym, w, h, x, y);
             let got = run(&img, Mode::Exhaustive);
             errs.extend(
-                check_exact(&got, c, ink, &img)
+                check_exact(&got, c, ink, &img, 2)
                     .into_iter()
                     .map(|e| format!("corner {i} at ({x},{y}): {e}")),
             );
@@ -197,6 +210,39 @@ fn qr_unicode_text_is_exact() {
             .collect();
         if have != [("QR", t)] {
             errs.push(format!("drew {t:?}, decoded {have:?}"));
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
+/// README: "Telepen is deliberately not decoded". An intact Telepen, alone in
+/// the frame, at any of several sizes and rotations, decodes to nothing; and
+/// the name never appears.
+#[test]
+fn telepen_decodes_to_nothing() {
+    let mut errs = Vec::new();
+    for text in ["Telepen1", "ABC-123", "x"] {
+        for module in [2u32, 3, 5] {
+            let sym = render(rxing::BarcodeFormat::TELEPEN, text, module, 50, 6);
+            let (img, _) = scene_with(&sym, sym.width() + 200, sym.height() + 160, 100, 80);
+            for deg in [0.0, 45.0, 90.0, 180.0] {
+                let r = if deg == 0.0 {
+                    img.clone()
+                } else {
+                    rotate(&img, deg, 235)
+                };
+                for mode in [Mode::Exhaustive, Mode::Fallback] {
+                    match std::panic::catch_unwind(|| run(&r, mode)) {
+                        Err(_) => errs.push(format!(
+                            "{text:?} module {module} at {deg}° {mode:?}: PANICKED"
+                        )),
+                        Ok(got) if !got.is_empty() => errs.push(format!(
+                            "{text:?} module {module} at {deg}° {mode:?}: {got:?}"
+                        )),
+                        Ok(_) => {}
+                    }
+                }
+            }
         }
     }
     assert!(errs.is_empty(), "{}", errs.join("\n"));

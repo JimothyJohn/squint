@@ -24,7 +24,8 @@ pub struct Case {
 }
 
 /// Every README symbology rxing 0.9.4 can render. Not renderable here:
-/// DataBar, DataBarExpanded, MicroQR, rMQR, MaxiCode.
+/// DataBar, DataBarExpanded, MicroQR, rMQR, MaxiCode. Telepen is renderable
+/// but no longer supported (README): see `TELEPEN`.
 pub const CASES: &[Case] = &[
     Case {
         format: BarcodeFormat::CODE_128,
@@ -92,13 +93,6 @@ pub const CASES: &[Case] = &[
         is_2d: false,
     },
     Case {
-        format: BarcodeFormat::TELEPEN,
-        name: "Telepen",
-        encode: "Telepen1",
-        accept: &["Telepen1"],
-        is_2d: false,
-    },
-    Case {
         format: BarcodeFormat::DATA_MATRIX,
         name: "DataMatrix",
         encode: "DM-0042-XYZ",
@@ -127,6 +121,21 @@ pub const CASES: &[Case] = &[
         is_2d: true,
     },
 ];
+
+/// Telepen: rendered as a foreign code that must decode to nothing (README:
+/// "Telepen is deliberately not decoded"). `accept` is empty.
+pub const TELEPEN: Case = Case {
+    format: BarcodeFormat::TELEPEN,
+    name: "Telepen",
+    encode: "Telepen1",
+    accept: &[],
+    is_2d: false,
+};
+
+/// The supported 1D cases.
+pub fn linear_cases() -> Vec<Case> {
+    CASES.iter().copied().filter(|c| !c.is_2d).collect()
+}
 
 pub fn case(name: &str) -> Case {
     *CASES
@@ -296,6 +305,13 @@ pub fn contains(outer: [u32; 4], inner: [u32; 4], slack: u32) -> bool {
     let [ix, iy, iw, ih] = inner.map(i64::from);
     let s = i64::from(slack);
     ox - s <= ix && oy - s <= iy && ix + iw <= ox + ow + s && iy + ih <= oy + oh + s
+}
+
+/// Slack for a 1D box that is "the bars themselves": one module plus three
+/// pixels of resampling blur on each side. Any quiet zone the encoder adds is
+/// ten modules or more, so a box reaching into it fails.
+pub fn bars_slack(module: u32) -> u32 {
+    module + 3
 }
 
 /// `r` grown by `by` pixels on every side (not clamped).

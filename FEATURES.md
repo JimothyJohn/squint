@@ -9,10 +9,13 @@ needs a camera.
 
 | Feature | How to reach it | Expected result | Tests |
 |---|---|---|---|
-| Decode every symbology | `decode(frame, &DecodeOptions::default())` | Code128, Code39, Code93, EAN13, EAN8, UPCA, UPCE, ITF, Codabar, Telepen, DataMatrix, QR, PDF417, Aztec round-trip with exact text and the README's name. DataBar, DataBarExpanded, MicroQR, rMQR and MaxiCode are not covered (no encoder to render them) | `roundtrip.rs` |
+| Decode every symbology | `decode(frame, &DecodeOptions::default())` | Code128, Code39, Code93, EAN13, EAN8, UPCA, UPCE, ITF, Codabar, DataMatrix, QR, PDF417, Aztec round-trip with exact text and the README's name. DataBar, DataBarExpanded, MicroQR, rMQR and MaxiCode are not covered (no encoder to render them) | `roundtrip.rs` |
+| Telepen not decoded | a frame holding only a Telepen, intact or damaged | Nothing reported, by any pass, in any mode; never a panic; "Telepen" never appears as a symbology | `roundtrip.rs`, `api.rs`, `foreign.rs`, `file_cmd.rs` |
+| No foreign reads | a 1D code torn, truncated at either end, cut to a middle fragment, joined to half of another, or with a slice of another code's bars attached, at 0/45/90° | The drawn value or nothing; never another symbology's value | `foreign.rs` |
 | Exact or absent | any image | A decoded value is always one that was drawn. Blank, noise, clutter, text-like rows, stripes, gratings, damaged and spliced codes give the drawn value or nothing | `negatives.rs` |
-| Many symbols per frame | a frame with several codes | Each code reported once; two copies of one code are two symbols | `scenes.rs` |
+| Many symbols per frame | a frame with several codes | Each code reported once; two copies of one code are two symbols; 20 codes all come back with default options (`max_symbols` defaults to 64 and bounds each pass) | `scenes.rs`, `api.rs` |
 | Rotation, polarity, contrast | rotated 90/180/270/±45°, inverted, low contrast with a ramp | All codes decoded exactly; bbox contains the drawn symbol | `scenes.rs` |
+| 1D boxes are the bars | any 1D code, any rotation, alone or next to another code | The box holds the bars and does not reach into the quiet zones; a neighbour being painted out never clips it | `roundtrip.rs`, `scenes.rs` |
 | Off-centre codes | a small code in a corner of a 1920x1080 frame | Decoded, bbox on the symbol | `roundtrip.rs` |
 | Hostile frames | `GrayFrame::new` with zero, mismatched or overflowing dimensions | `Err`, never a panic; degenerate valid frames (1x1, 4000x2…) decode to nothing without panicking | `api.rs` |
 | Passes | `Variant::ALL`, `name`, `from_name`, `decode_variant` | README order and names; coordinates in frame space; `merge` of all passes equals `decode` | `api.rs` |

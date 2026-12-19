@@ -197,6 +197,61 @@ fn default_options_are_exhaustive() {
     assert_eq!(DecodeOptions::default().mode, Mode::Exhaustive);
 }
 
+/// Round-2 contract: "The default is now 64, so 20 codes in view all come
+/// back" (behaviour checked in scenes.rs).
+#[test]
+fn default_max_symbols_is_64() {
+    assert_eq!(DecodeOptions::default().max_symbols, 64);
+}
+
+/// "Telepen" is no longer a symbology: no pass reports it, even for a
+/// frame holding nothing but a Telepen.
+#[test]
+fn no_pass_reports_telepen() {
+    let sym = render_case(&TELEPEN, 3);
+    let mut img = canvas(sym.width() + 200, sym.height() + 200, 240);
+    paste(&mut img, &sym, 100, 100);
+    for v in Variant::ALL {
+        let got = decode_variant(frame(&img), v, &DecodeOptions::default());
+        assert!(got.is_empty(), "{} reported {got:?}", v.name());
+    }
+}
+
+/// The per-pass bound holds on a frame with more codes than the bound.
+#[test]
+fn max_symbols_bounds_each_pass_with_twenty_codes() {
+    let mut img = canvas(2000, 1700, 240);
+    for i in 0..20u32 {
+        let sym = render(
+            rxing::BarcodeFormat::QR_CODE,
+            &format!("QR-{i:02}"),
+            6,
+            0,
+            4,
+        );
+        paste(&mut img, &sym, 40 + (i % 5) * 390, 40 + (i / 5) * 410);
+    }
+    for max in [1usize, 5, 19] {
+        let opts = DecodeOptions {
+            max_symbols: max,
+            ..DecodeOptions::default()
+        };
+        for v in Variant::ALL {
+            let n = decode_variant(frame(&img), v, &opts).len();
+            assert!(n <= max, "{} with max_symbols {max}: {n} symbols", v.name());
+        }
+    }
+    let opts = DecodeOptions {
+        max_symbols: 20,
+        ..DecodeOptions::default()
+    };
+    assert_eq!(
+        decode_variant(frame(&img), Variant::Raw, &opts).len(),
+        20,
+        "raw with max_symbols 20"
+    );
+}
+
 /// The fields of a symbol serialise under the record schema's names.
 #[test]
 fn symbol_serialises_with_schema_field_names() {

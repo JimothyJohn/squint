@@ -21,8 +21,8 @@ use sha2::{Digest, Sha256};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_squint");
 
-/// The README's symbology names.
-pub const SYMBOLOGIES: [&str; 19] = [
+/// The README's symbology names (Telepen is no longer one).
+pub const SYMBOLOGIES: [&str; 18] = [
     "Code128",
     "Code39",
     "Code93",
@@ -34,7 +34,6 @@ pub const SYMBOLOGIES: [&str; 19] = [
     "Codabar",
     "DataBar",
     "DataBarExpanded",
-    "Telepen",
     "DataMatrix",
     "QR",
     "MicroQR",

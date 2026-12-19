@@ -90,6 +90,15 @@ fn judge(
                         d.case.name, s.bbox, ink
                     ));
                 }
+                // A 1D box is the bars themselves, at any rotation: the
+                // axis-aligned bound of the drawn bars, plus resampling slack.
+                let slack = bars_slack(3) + 2;
+                if !d.case.is_2d && !contains(grow(ink, slack), s.bbox, 0) {
+                    errs.push(format!(
+                        "{scene}: {} bbox {:?} reaches past the drawn bars {:?} (slack {slack} px)",
+                        d.case.name, s.bbox, ink
+                    ));
+                }
             }
             many => errs.push(format!(
                 "{scene}: {} reported {} times: {many:?}",
@@ -231,8 +240,8 @@ fn two_copies_of_one_code_are_two_symbols() {
     }
 }
 
-/// Twenty QR codes in one frame, with `max_symbols` raised above twenty (it
-/// bounds what one pass reports). All must come back, each once.
+/// Twenty QR codes in one frame with default options (the default
+/// `max_symbols` is above twenty). All must come back, each once.
 #[test]
 fn many_symbols_in_one_frame() {
     let mut img = canvas(2000, 1700, 240);
@@ -244,13 +253,7 @@ fn many_symbols_in_one_frame() {
         want.push(t);
     }
     let frame = GrayFrame::new(img.as_raw(), img.width(), img.height()).expect("valid frame");
-    let got = decode(
-        frame,
-        &DecodeOptions {
-            max_symbols: 32,
-            ..DecodeOptions::default()
-        },
-    );
+    let got = decode(frame, &DecodeOptions::default());
     let mut texts: Vec<_> = got.iter().map(|s| s.text.clone()).collect();
     texts.sort();
     let mut extra: Vec<_> = texts.iter().filter(|t| !want.contains(t)).collect();
@@ -277,4 +280,86 @@ fn harness_rotated_rect_matches_rotate() {
             "{deg}°: predicted {predicted:?}, rotate() drew {actual:?}"
         );
     }
+}
+
+/// Point 4 of the round-2 contract: painting one symbol out must not clip a
+/// neighbour's box. Pairs of 1D codes side by side and stacked, separated by
+/// only their quiet zones, at eight rotations. Every symbol reported must be
+/// a drawn one, and its box must hold its own bars and no more.
+#[test]
+fn neighbouring_1d_boxes_are_whole_at_every_rotation() {
+    let pairs = [
+        ("Code128", "EAN13"),
+        ("Code39", "ITF"),
+        ("Code93", "UPCA"),
+        ("Codabar", "EAN8"),
+    ];
+    let mut errs = Vec::new();
+    for (na, nb) in pairs {
+        for stacked in [false, true] {
+            let (a, b) = (case(na), case(nb));
+            let (sa, sb) = (render_case(&a, 3), render_case(&b, 3));
+            let (w, h) = if stacked {
+                (
+                    sa.width().max(sb.width()) + 160,
+                    sa.height() + sb.height() + 160,
+                )
+            } else {
+                (
+                    sa.width() + sb.width() + 160,
+                    sa.height().max(sb.height()) + 160,
+                )
+            };
+            let mut img = canvas(w, h, 240);
+            let (bx, by) = if stacked {
+                (80, 80 + sa.height())
+            } else {
+                (80 + sa.width(), 80)
+            };
+            paste(&mut img, &sa, 80, 80);
+            paste(&mut img, &sb, bx, by);
+            let ra = ink_rect(&sa);
+            let rb = ink_rect(&sb);
+            let drawn = [
+                Drawn {
+                    case: a,
+                    ink: [ra[0] + 80, ra[1] + 80, ra[2], ra[3]],
+                },
+                Drawn {
+                    case: b,
+                    ink: [rb[0] + bx, rb[1] + by, rb[2], rb[3]],
+                },
+            ];
+            for deg in [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0] {
+                let scene = rotate(&img, deg, 240);
+                let got = run(&scene);
+                let tag = format!(
+                    "{na}+{nb} {} at {deg}°",
+                    if stacked { "stacked" } else { "side by side" }
+                );
+                for s in &got {
+                    let Some(d) = drawn.iter().find(|d| {
+                        d.case.name == s.symbology && d.case.accept.contains(&s.text.as_str())
+                    }) else {
+                        errs.push(format!("{tag}: WRONG VALUE {} {:?}", s.symbology, s.text));
+                        continue;
+                    };
+                    let ink = rotated_rect(d.ink, w, h, deg);
+                    if !contains(s.bbox, ink, 3) {
+                        errs.push(format!(
+                            "{tag}: {} bbox {:?} clips its bars {ink:?}",
+                            s.symbology, s.bbox
+                        ));
+                    }
+                    if !contains(grow(ink, bars_slack(3) + 2), s.bbox, 0) {
+                        errs.push(format!(
+                            "{tag}: {} bbox {:?} reaches past its bars {ink:?}",
+                            s.symbology, s.bbox
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
 }
