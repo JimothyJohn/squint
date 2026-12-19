@@ -1564,6 +1564,7 @@ dependencies = [
  "hostname",
  "image",
  "nokhwa",
+ "rxing",
  "serde",
  "serde_json",
  "sha2",
@@ -1582,6 +1583,7 @@ dependencies = [
  "imageproc",
  "rxing",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 

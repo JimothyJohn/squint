@@ -14,3 +14,10 @@ image = { version = "0.25", default-features = false }
 imageproc = { version = "0.27", default-features = false }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+
+[dev-dependencies]
+# Tests only: renders the barcodes the round-trip tests decode. Only the
+# encoders are added on top of what the crate already enables.
+rxing = { version = "0.9.4", default-features = false, features = ["encoders", "full_barcode_format_support"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+serde_json = "1"

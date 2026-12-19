@@ -1,0 +1,48 @@
+# Features
+
+What a user can reach, how, and what should happen. Each row is checked by
+the tests named in the last column (`crates/*/tests/`). Camera rows are
+exercised with `--image <file>` (a still image replayed as the feed): no test
+needs a camera.
+
+## Decode core (`squint-core`)
+
+| Feature | How to reach it | Expected result | Tests |
+|---|---|---|---|
+| Decode every symbology | `decode(frame, &DecodeOptions::default())` | Code128, Code39, Code93, EAN13, EAN8, UPCA, UPCE, ITF, Codabar, Telepen, DataMatrix, QR, PDF417, Aztec round-trip with exact text and the README's name. DataBar, DataBarExpanded, MicroQR, rMQR and MaxiCode are not covered (no encoder to render them) | `roundtrip.rs` |
+| Exact or absent | any image | A decoded value is always one that was drawn. Blank, noise, clutter, text-like rows, stripes, gratings, damaged and spliced codes give the drawn value or nothing | `negatives.rs` |
+| Many symbols per frame | a frame with several codes | Each code reported once; two copies of one code are two symbols | `scenes.rs` |
+| Rotation, polarity, contrast | rotated 90/180/270/±45°, inverted, low contrast with a ramp | All codes decoded exactly; bbox contains the drawn symbol | `scenes.rs` |
+| Off-centre codes | a small code in a corner of a 1920x1080 frame | Decoded, bbox on the symbol | `roundtrip.rs` |
+| Hostile frames | `GrayFrame::new` with zero, mismatched or overflowing dimensions | `Err`, never a panic; degenerate valid frames (1x1, 4000x2…) decode to nothing without panicking | `api.rs` |
+| Passes | `Variant::ALL`, `name`, `from_name`, `decode_variant` | README order and names; coordinates in frame space; `merge` of all passes equals `decode` | `api.rs` |
+| Merge rules | `merge(passes)` | Same read at one place is one symbol credited to the first pass; conflicting reads dropped unless a 2D read beats a 1D one; same text elsewhere is a second symbol | `merge.rs` |
+| Fixtures | `cargo test` with images in `fixtures/images/` and `fixtures/expected/<stem>.json` | No value outside the expected file; every expected symbol found. An image with no expected file fails | `fixtures.rs` |
+
+## CLI (`squint`)
+
+| Feature | How to reach it | Expected result | Tests |
+|---|---|---|---|
+| Decode stored images | `squint file a.png b.png` | One schema-1 record per image on stdout, in argument order; `image_sha256` is the SHA-256 of the file; no codes gives `"symbols": []`; PNG, JPEG, BMP | `file_cmd.rs` |
+| Append to a log | `squint file … --out scans.jsonl` | Records appended, existing lines untouched, file created if missing; same records as stdout | `file_cmd.rs` |
+| Bad input | `squint file missing.png` / a non-image | Non-zero exit (not 2), message on stderr, no record | `file_cmd.rs` |
+| Report | `squint file --report images/x.png [--expected DIR]` | Exit 2 when a decoded value or symbology is not in `expected/x.json` (default: `expected/` beside the image directory); exit 0 on matches and on misses; malformed expected file does not exit 0 | `file_cmd.rs` |
+| Scan | `squint scan --image f.png --out log.jsonl --save-images dir/` | One record appended per run; the frame saved in `dir/`; `image_path` points at it; `image_sha256` is the saved PNG's hash | `still_feed.rs` |
+| Snap | `squint snap --image f.png -o out.png` | `out.png` holds the frame, pixel for pixel | `still_feed.rs` |
+| Watch | `squint watch --image f.png --out log.jsonl` | One record once the code set is stable; none while it stays; none for an empty view | `still_feed.rs` |
+| List cameras | `squint devices` | Index, name, description per camera | not tested (needs a camera) |
+
+## Web UI (`squint serve`)
+
+| Feature | How to reach it | Expected result | Tests |
+|---|---|---|---|
+| Page | `GET /` | 200 HTML page | `serve.rs` |
+| Live view | `GET /stream.mjpg` | `multipart/x-mixed-replace` stream of JPEG frames | `serve.rs` |
+| Live symbols | `GET /api/live` | JSON with the symbols in view (exact), `image_size`, bboxes inside the frame | `serve.rs` |
+| Scan button | `POST /api/scan` | 200 with a schema-1 record; record appended to the log; frame saved in `frames/` beside the log | `serve.rs` |
+| Log panel | `GET /api/log` | The latest records | `serve.rs` |
+| Saved frame | `GET /frames/<name>` | The saved PNG, byte for byte. Never a file outside the frames directory: traversal, encoded traversal, absolute paths, NUL, odd names and symlinks are refused | `serve.rs` |
+| Downloads | `GET /frame.png`, `GET /scans.jsonl` | The current full-resolution frame; the log file's bytes | `serve.rs` |
+| Refusals | unknown routes, `GET /api/scan`, other methods | 4xx, nothing recorded | `serve.rs` |
+| Concurrent scans | several `POST /api/scan` at once | One whole record per press, no torn lines | `serve.rs` |
+| Watch in the UI | `squint serve --watch` | A record when a new code set is stable | not tested separately (covered by `watch`) |

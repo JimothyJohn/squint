@@ -24,3 +24,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 tokio-stream = { version = "0.1", features = ["sync"] }
 uuid = { version = "1", features = ["v7"] }
 hostname = "0.4"
+
+[dev-dependencies]
+# Tests only: renders the images the black-box CLI tests feed the binary.
+rxing = { version = "0.9.4", default-features = false, features = ["encoders", "full_barcode_format_support"] }
