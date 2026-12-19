@@ -1,0 +1,12 @@
+/target/
+**/target/
+/scratch/
+/scans/
+*.jsonl
+.claude/worktrees/
+.claude/handoff.md
+.DS_Store
+# video stays out of git (kept in ~/Movies/squint/)
+*.mp4
+*.mov
+*.mkv
