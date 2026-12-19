@@ -1,0 +1,460 @@
+//! The decode loop: per-pass multi-symbol search, 1D verification, merging.
+
+use std::collections::HashSet;
+
+use image::{GrayImage, Luma};
+use imageproc::drawing::draw_polygon_mut;
+use imageproc::point::Point;
+use rxing::common::{GlobalHistogramBinarizer, HybridBinarizer};
+use rxing::{
+    BarcodeFormat, BinaryBitmap, DecodeHints, Luma8Source, MultiUseMultiFormatReader, RXingResult,
+    Reader,
+};
+
+use crate::geom::{quad_centre, quad_contains, Affine, Pt, Rect};
+use crate::locate::linear_extent;
+use crate::preprocess::Variant;
+use crate::regions::propose;
+use crate::{DecodeOptions, GrayFrame, Mode, Symbol};
+
+/// A symbol found by one pass, with its outline in frame coordinates. The
+/// outline (not the axis-aligned `bbox`) is what [`merge`] compares: the boxes
+/// of neighbouring codes on a diagonal overlap, their outlines do not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detection {
+    pub symbol: Symbol,
+    /// Corners in order around the symbol.
+    pub quad: [(f32, f32); 4],
+}
+
+/// Two reads are of the same place when either outline holds the other's
+/// centre.
+fn same_place(a: &Detection, b: &Detection) -> bool {
+    quad_contains(&a.quad, quad_centre(&b.quad)) || quad_contains(&b.quad, quad_centre(&a.quad))
+}
+
+/// Symbologies the decoder is asked for, with the name used in records.
+const FORMATS: [(BarcodeFormat, &str, bool); 19] = [
+    (BarcodeFormat::CODE_128, "Code128", true),
+    (BarcodeFormat::CODE_39, "Code39", true),
+    (BarcodeFormat::CODE_93, "Code93", true),
+    (BarcodeFormat::EAN_13, "EAN13", true),
+    (BarcodeFormat::EAN_8, "EAN8", true),
+    (BarcodeFormat::UPC_A, "UPCA", true),
+    (BarcodeFormat::UPC_E, "UPCE", true),
+    (BarcodeFormat::ITF, "ITF", true),
+    (BarcodeFormat::CODABAR, "Codabar", true),
+    (BarcodeFormat::RSS_14, "DataBar", true),
+    (BarcodeFormat::RSS_EXPANDED, "DataBarExpanded", true),
+    (BarcodeFormat::DATA_MATRIX, "DataMatrix", false),
+    (BarcodeFormat::QR_CODE, "QR", false),
+    (BarcodeFormat::MICRO_QR_CODE, "MicroQR", false),
+    (BarcodeFormat::RECTANGULAR_MICRO_QR_CODE, "rMQR", false),
+    (BarcodeFormat::PDF_417, "PDF417", false),
+    (BarcodeFormat::AZTEC, "Aztec", false),
+    (BarcodeFormat::MAXICODE, "MaxiCode", false),
+    (BarcodeFormat::TELEPEN, "Telepen", true),
+];
+
+/// 1D symbologies with no mandatory check character: both verification bands
+/// must agree before one of these is reported.
+const UNCHECKED: [&str; 3] = ["Code39", "ITF", "Codabar"];
+
+fn describe(format: &BarcodeFormat) -> Option<(&'static str, bool)> {
+    FORMATS
+        .iter()
+        .find(|(f, _, _)| f == format)
+        .map(|(_, name, linear)| (*name, *linear))
+}
+
+fn is_linear(symbology: &str) -> bool {
+    FORMATS
+        .iter()
+        .any(|(_, name, linear)| *name == symbology && *linear)
+}
+
+fn hints(only: Option<BarcodeFormat>) -> DecodeHints {
+    let formats: HashSet<BarcodeFormat> = match only {
+        Some(f) => HashSet::from([f]),
+        None => FORMATS.iter().map(|(f, _, _)| *f).collect(),
+    };
+    DecodeHints {
+        TryHarder: Some(true),
+        PossibleFormats: Some(formats),
+        ..DecodeHints::default()
+    }
+}
+
+fn hints_without(skipped: &[BarcodeFormat]) -> DecodeHints {
+    let mut h = hints(None);
+    if let Some(formats) = h.PossibleFormats.as_mut() {
+        formats.retain(|f| !skipped.contains(f));
+    }
+    h
+}
+
+/// Decodes every symbol in `frame`.
+///
+/// Runs the passes selected by `opts.mode` and merges their results. Returns
+/// an empty vector when nothing decodes.
+pub fn decode(frame: GrayFrame<'_>, opts: &DecodeOptions) -> Vec<Symbol> {
+    let mut found = Vec::new();
+    for v in Variant::PRIMARY {
+        found.push(decode_variant(frame, v, opts));
+    }
+    let primary_hit = found.iter().any(|f| !f.is_empty());
+    if opts.mode == Mode::Exhaustive || !primary_hit {
+        for v in Variant::ALL {
+            if !Variant::PRIMARY.contains(&v) {
+                found.push(decode_variant(frame, v, opts));
+            }
+        }
+    }
+    merge(found)
+}
+
+/// Runs a single preprocessing pass. Coordinates in the result are in the
+/// original frame. Exposed so a host can run passes on separate threads and
+/// [`merge`] them (in [`Variant::ALL`] order).
+///
+/// The pass is applied to each proposed region as its own crop. The `raw`
+/// pass also covers the whole frame, as a net under the region proposals; so
+/// does every pass when there are no proposals at all.
+pub fn decode_variant(
+    frame: GrayFrame<'_>,
+    variant: Variant,
+    opts: &DecodeOptions,
+) -> Vec<Detection> {
+    let Some(src) = GrayImage::from_raw(frame.width(), frame.height(), frame.data().to_vec())
+    else {
+        return Vec::new();
+    };
+    let dims = (frame.width(), frame.height());
+    let regions = propose(&src);
+    let mut out = Vec::new();
+    for r in &regions {
+        let crop = image::imageops::crop_imm(&src, r.x, r.y, r.w, r.h).to_image();
+        if let Some((img, to_crop)) = variant.prepare(&crop) {
+            let to_frame = to_crop.then_translate(r.x as f32, r.y as f32);
+            out.extend(find_all(img, &to_frame, dims, variant, opts.max_symbols));
+        }
+    }
+    if variant == Variant::Raw || regions.is_empty() {
+        if let Some((img, to_frame)) = variant.prepare(&src) {
+            out.extend(find_all(img, &to_frame, dims, variant, opts.max_symbols));
+        }
+    }
+    dedupe(out)
+}
+
+/// Finds symbols one at a time, painting each one out before looking again.
+fn find_all(
+    mut work: GrayImage,
+    to_frame: &Affine,
+    frame: (u32, u32),
+    variant: Variant,
+    max_symbols: usize,
+) -> Vec<Detection> {
+    let mut reader = MultiUseMultiFormatReader::default();
+    let mut wanted = hints(None);
+    let mut skipped: Vec<BarcodeFormat> = Vec::new();
+    let fill = Luma([background(&work)]);
+    let binarize = binarizer_for(variant);
+    let mut out = Vec::new();
+    // Rejected reads are painted out too, so allow a few extra rounds.
+    for _ in 0..max_symbols + 8 {
+        if out.len() >= max_symbols {
+            break;
+        }
+        let Some(result) = decode_one(&mut reader, &work, &wanted, binarize) else {
+            break;
+        };
+        let Some((name, linear)) = describe(result.getBarcodeFormat()) else {
+            break;
+        };
+        let points: Vec<Pt> = result.getPoints().iter().map(|p| (p.x, p.y)).collect();
+
+        let (quad, accepted) = if linear {
+            if points.len() < 2 {
+                break;
+            }
+            let (p0, p1) = (points[0], points[points.len() - 1]);
+            match linear_extent(&work, p0, p1) {
+                Some(extent) => {
+                    let ok = confirm(&extent.strip, &result, name);
+
+                    (extent.quad, ok)
+                }
+                // No measurable bar height: not trusted, but paint the scan
+                // line out so the search moves on.
+                None => (thin_quad(p0, p1), false),
+            }
+        } else {
+            match locate_matrix(&work, &points, name, &result) {
+                Some(q) => (q, true),
+                // The decoder read it but its points do not lead back to it.
+                // Without a location there is nothing to report or to paint
+                // out. Stop asking for that symbology in this pass so the
+                // search can go on; another pass or region usually places it.
+                None => {
+                    skipped.push(*result.getBarcodeFormat());
+                    wanted = hints_without(&skipped);
+                    continue;
+                }
+            }
+        };
+
+        if accepted {
+            let mapped = quad.map(|p| to_frame.apply(p));
+            if let Some(rect) = Rect::bounding(&mapped) {
+                out.push(Detection {
+                    symbol: Symbol {
+                        symbology: name.to_string(),
+                        text: result.getText().to_string(),
+                        bbox: rect.to_bbox(frame.0, frame.1),
+                        variant: variant.name().to_string(),
+                    },
+                    quad: mapped,
+                });
+            }
+        }
+        paint_out(&mut work, &quad, fill);
+    }
+    out
+}
+
+/// Which binarizer a decode attempt uses. The decoder's local (hybrid)
+/// binarizer suits 2D codes and uneven light; the global histogram one does
+/// better on some 1D codes. One attempt per pass keeps the cost of a miss down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binarize {
+    Hybrid,
+    Global,
+}
+
+fn binarizer_for(variant: Variant) -> Binarize {
+    match variant {
+        // A linear stretch barely changes what the hybrid binarizer sees, so
+        // the stretched pass is where the global binarizer gets its turn. The
+        // thresholded image is already two-level.
+        Variant::Contrast | Variant::Threshold => Binarize::Global,
+        _ => Binarize::Hybrid,
+    }
+}
+
+fn decode_one(
+    reader: &mut MultiUseMultiFormatReader,
+    img: &GrayImage,
+    hints: &DecodeHints,
+    binarize: Binarize,
+) -> Option<RXingResult> {
+    let (w, h) = img.dimensions();
+    let source = Luma8Source::new_with_slice(img.as_raw(), w, h).ok()?;
+    match binarize {
+        Binarize::Hybrid => {
+            let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(source));
+            reader.decode_with_hints(&mut bitmap, hints).ok()
+        }
+        Binarize::Global => {
+            let mut bitmap = BinaryBitmap::new(GlobalHistogramBinarizer::new(source));
+            reader.decode_with_hints(&mut bitmap, hints).ok()
+        }
+    }
+}
+
+/// Cross-checks a 1D read: the upright strip is cut into an upper and a lower
+/// band and each is decoded on its own. A band that reads something else
+/// rejects the symbol; at least one band (both, for symbologies without a
+/// check character) must reproduce the text.
+fn confirm(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
+    let (w, h) = strip.dimensions();
+    if h < 6 {
+        return false;
+    }
+    let only = hints(Some(*result.getBarcodeFormat()));
+    let mut reader = MultiUseMultiFormatReader::default();
+    let half = h / 2;
+    let mut agree = 0;
+    for (top, rows) in [(0, half), (h - half, half)] {
+        let start = (top * w) as usize;
+        let band = &strip.as_raw()[start..start + (rows * w) as usize];
+        let Some(band) = GrayImage::from_raw(w, rows, band.to_vec()) else {
+            return false;
+        };
+        let read = decode_one(&mut reader, &band, &only, Binarize::Hybrid)
+            .or_else(|| decode_one(&mut reader, &band, &only, Binarize::Global));
+        match read {
+            Some(r) if r.getText() == result.getText() => agree += 1,
+            Some(_) => return false,
+            None => {}
+        }
+    }
+    if UNCHECKED.contains(&name) {
+        agree == 2
+    } else {
+        agree >= 1
+    }
+}
+
+/// Places a 2D symbol and proves the placement by decoding that patch alone.
+///
+/// The decoder's points are not always in this image's frame: when rxing finds
+/// a PDF417 on one of its internal rotated retries, the points come back in
+/// the rotated frame. Those placements are tried after the literal one.
+fn locate_matrix(
+    img: &GrayImage,
+    points: &[Pt],
+    name: &str,
+    result: &RXingResult,
+) -> Option<[Pt; 4]> {
+    let quad = matrix_quad(points, name)?;
+    let (w, h) = (img.width() as f32 - 1.0, img.height() as f32 - 1.0);
+    // As given; then as if reported in a frame turned 180 or 90 degrees
+    // either way.
+    let candidates = [
+        quad,
+        quad.map(|p| (w - p.0, h - p.1)),
+        quad.map(|p| (w - p.1, p.0)),
+        quad.map(|p| (p.1, h - p.0)),
+    ];
+    let only = hints(Some(*result.getBarcodeFormat()));
+    let mut reader = MultiUseMultiFormatReader::default();
+    for candidate in candidates {
+        let rect = Rect::bounding(&candidate)?;
+        // Room for the quiet zone, and for the detector to find its footing.
+        let pad_x = (rect.x1 - rect.x0) * 0.2 + 8.0;
+        let pad_y = (rect.y1 - rect.y0) * 0.2 + 8.0;
+        let padded = Rect {
+            x0: rect.x0 - pad_x,
+            y0: rect.y0 - pad_y,
+            x1: rect.x1 + pad_x,
+            y1: rect.y1 + pad_y,
+        };
+        let [x, y, cw, ch] = padded.to_bbox(img.width(), img.height());
+        let patch = image::imageops::crop_imm(img, x, y, cw, ch).to_image();
+        let read = decode_one(&mut reader, &patch, &only, Binarize::Hybrid)
+            .or_else(|| decode_one(&mut reader, &patch, &only, Binarize::Global));
+        if read.is_some_and(|r| r.getText() == result.getText()) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Outline of a 2D symbol from the decoder's result points.
+fn matrix_quad(points: &[Pt], name: &str) -> Option<[Pt; 4]> {
+    // QR-family points sit on the finder patterns, inside the symbol: grow
+    // further for those.
+    let grow = if matches!(name, "QR" | "MicroQR" | "rMQR") {
+        1.3
+    } else {
+        1.1
+    };
+    let r = Rect::bounding(points)?;
+    let (cx, cy) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
+    let hw = (r.x1 - r.x0) / 2.0 * grow + 3.0;
+    let hh = (r.y1 - r.y0) / 2.0 * grow + 3.0;
+    Some([
+        (cx - hw, cy - hh),
+        (cx + hw, cy - hh),
+        (cx + hw, cy + hh),
+        (cx - hw, cy + hh),
+    ])
+}
+
+fn thin_quad(p0: Pt, p1: Pt) -> [Pt; 4] {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+    let n = (-dy / len * 3.0, dx / len * 3.0);
+    [
+        (p0.0 - n.0, p0.1 - n.1),
+        (p1.0 - n.0, p1.1 - n.1),
+        (p1.0 + n.0, p1.1 + n.1),
+        (p0.0 + n.0, p0.1 + n.1),
+    ]
+}
+
+fn paint_out(img: &mut GrayImage, quad: &[Pt; 4], fill: Luma<u8>) {
+    // Grow the quad a few pixels about its centre so no sliver of the symbol
+    // survives at the edges and gets decoded again.
+    let cx = quad.iter().map(|p| p.0).sum::<f32>() / 4.0;
+    let cy = quad.iter().map(|p| p.1).sum::<f32>() / 4.0;
+    let mut poly: Vec<Point<i32>> = quad
+        .iter()
+        .map(|p| {
+            let x = p.0 + 4.0 * (p.0 - cx).signum();
+            let y = p.1 + 4.0 * (p.1 - cy).signum();
+            Point::new(x.round() as i32, y.round() as i32)
+        })
+        .collect();
+    poly.dedup();
+    // draw_polygon_mut rejects a closed or degenerate polygon.
+    while poly.len() > 1 && poly.first() == poly.last() {
+        poly.pop();
+    }
+    if poly.len() >= 3 {
+        draw_polygon_mut(img, &poly, fill);
+    }
+}
+
+/// A bright level to paint with: the 90th percentile of the image.
+fn background(img: &GrayImage) -> u8 {
+    let mut hist = [0u32; 256];
+    for &v in img.as_raw() {
+        hist[v as usize] += 1;
+    }
+    let target = img.as_raw().len() as u32 / 10;
+    let mut acc = 0u32;
+    for level in (0..256usize).rev() {
+        acc += hist[level];
+        if acc > target {
+            return level as u8;
+        }
+    }
+    255
+}
+
+/// Merges per-pass results, earliest pass first.
+///
+/// * The same symbology and text at the same place is one symbol, credited to
+///   the first pass that found it.
+/// * Different text at the same place is a conflict. A 2D read (error
+///   corrected) beats a 1D read; otherwise both are dropped and that place
+///   stays rejected, because a wrong value is worse than a missing one.
+/// * The same text at a different place is a second symbol.
+pub fn merge(passes: Vec<Vec<Detection>>) -> Vec<Symbol> {
+    dedupe(passes.into_iter().flatten().collect())
+        .into_iter()
+        .map(|d| d.symbol)
+        .collect()
+}
+
+fn dedupe(found: Vec<Detection>) -> Vec<Detection> {
+    let mut kept: Vec<Detection> = Vec::new();
+    let mut rejected: Vec<Detection> = Vec::new();
+    for det in found {
+        if rejected.iter().any(|r| same_place(r, &det)) {
+            continue;
+        }
+        let Some(i) = kept.iter().position(|k| same_place(k, &det)) else {
+            kept.push(det);
+            continue;
+        };
+        let other = &kept[i].symbol;
+        if other.symbology == det.symbol.symbology && other.text == det.symbol.text {
+            continue;
+        }
+        match (
+            is_linear(&other.symbology),
+            is_linear(&det.symbol.symbology),
+        ) {
+            (false, true) => {}
+            (true, false) => kept[i] = det,
+            _ => {
+                rejected.push(kept.remove(i));
+                rejected.push(det);
+            }
+        }
+    }
+    kept
+}
