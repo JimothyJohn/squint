@@ -19,8 +19,15 @@ const MAX_MISSES: u32 = 2;
 pub struct Extent {
     /// Corners in image coordinates: start/top, end/top, end/bottom, start/bottom.
     pub quad: [Pt; 4],
+    /// The same outline grown into the quiet zones, for painting the symbol
+    /// out.
+    pub paint: [Pt; 4],
     /// The symbol resampled upright: scan direction along x, quiet zones kept.
     pub strip: GrayImage,
+    /// Number of bars between the quiet zones (median over three scan lines).
+    pub bars: usize,
+    /// The bars were still going when the image ended, above or below.
+    pub clipped: bool,
 }
 
 struct Walk {
@@ -28,11 +35,13 @@ struct Walk {
     offset: f32,
     /// Shift along the scan line at that offset, in samples (tilted codes).
     drift: i32,
+    /// The walk ended at the image edge, not where the bars stopped.
+    clipped: bool,
 }
 
 /// Follows the bars away from the scan line `p0 -> p1` in both directions.
 pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
-    let (p0, p1) = refine_ends(img, p0, p1)?;
+    let (p0, p1, quiet) = refine_ends(img, p0, p1)?;
     let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
     let len = (dx * dx + dy * dy).sqrt();
     if len < 8.0 {
@@ -40,10 +49,11 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
     }
     let u = (dx / len, dy / len);
     let n = (-u.1, u.0);
-    let margin = (len * 0.12).max(12.0).ceil();
-    let total = len + 2.0 * margin;
     // Sample spacing along the scan line: one pixel, coarser for huge codes.
-    let spacing = (total / 2048.0).max(1.0);
+    let spacing = (len * 1.3 / 2048.0).max(1.0);
+    // The strip keeps a margin each side wide enough to hold the quiet zone.
+    let margin = (len * 0.12).max(12.0).max(quiet + 3.0 * spacing).ceil();
+    let total = len + 2.0 * margin;
     let count = (total / spacing).ceil() as usize;
     let pad = (margin / spacing).floor() as usize;
     if pad < 4 || count <= 2 * pad + 8 {
@@ -76,8 +86,14 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
     if ref_contrast < 24.0 {
         return None;
     }
+    let ref_mid = reference[pad..count - pad]
+        .iter()
+        .copied()
+        .fold(f32::MAX, f32::min)
+        + ref_contrast / 2.0;
 
-    let step = (len / 200.0).max(1.0);
+    // One pixel at a time, so the measured height is not short by a step.
+    let step = (len / 1500.0).max(1.0);
     let max_offset = len * 3.0;
     let max_drift = pad as i32 - 2;
     let mut scratch = Vec::with_capacity(count);
@@ -85,13 +101,18 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
         let mut good = Walk {
             offset: 0.0,
             drift: 0,
+            clipped: false,
         };
         let mut drift = 0i32;
         let mut misses = 0u32;
         let mut k = 1.0f32;
         loop {
             let offset = dir * k * step;
-            if offset.abs() > max_offset || !line(offset, &mut scratch) {
+            if offset.abs() > max_offset {
+                break;
+            }
+            if !line(offset, &mut scratch) {
+                good.clipped = misses == 0;
                 break;
             }
             let mut best: Option<(f32, i32)> = None;
@@ -115,7 +136,11 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
                 Some((frac, s)) if frac <= MAX_MISMATCH => {
                     drift = s;
                     misses = 0;
-                    good = Walk { offset, drift };
+                    good = Walk {
+                        offset,
+                        drift,
+                        clipped: false,
+                    };
                 }
                 _ => {
                     misses += 1;
@@ -143,8 +168,16 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
             p0.1 + u.1 * along + n.1 * w.offset,
         )
     };
-    let edge = margin * 0.5;
+    // Reported outline: the bars themselves, plus the half pixel the
+    // threshold crossing sits inside them.
     let quad = [
+        corner(-1.5, &up),
+        corner(len + 1.5, &up),
+        corner(len + 1.5, &down),
+        corner(-1.5, &down),
+    ];
+    let edge = margin * 0.5;
+    let paint = [
         corner(-edge, &up),
         corner(len + edge, &up),
         corner(len + edge, &down),
@@ -173,7 +206,68 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
         }
     }
 
-    Some(Extent { quad, strip })
+    // The quiet zones must hold over the whole height of the bars, not just
+    // on the decoder's scan line. A line that cuts across part of a bigger
+    // symbol (a diagonal code, or one clipped by a crop) has light at both
+    // ends too, but on the lines above and below it the neighbouring bars run
+    // straight through that "quiet zone". Samples off the image do not count
+    // as quiet either.
+    let zone = (quiet / spacing).floor() as i32;
+    let start_i = (margin / spacing).round() as i32;
+    let end_i = ((len + margin) / spacing).round() as i32;
+    let mut noisy_rows = 0u32;
+    for r in 0..rows {
+        let offset = up.offset + r as f32 * row_step;
+        let drift = if offset < 0.0 {
+            up.drift as f32 * (offset / up.offset.min(-f32::EPSILON))
+        } else {
+            down.drift as f32 * (offset / down.offset.max(f32::EPSILON))
+        };
+        let quiet_here = (start_i - zone..start_i - 1)
+            .chain(end_i + 2..=end_i + zone)
+            .all(|i| {
+                let t = (i as f32 + drift) * spacing - margin;
+                let x = p0.0 + u.0 * t + n.0 * offset;
+                let y = p0.1 + u.1 * t + n.1 * offset;
+                inside(img, x, y) && sample(img, x, y) >= ref_mid
+            });
+        if !quiet_here {
+            noisy_rows += 1;
+        }
+    }
+    if noisy_rows * 10 > rows {
+        return None;
+    }
+
+    // Bars between the quiet zones, counted on three lines of the strip.
+    let first = pad.saturating_sub(2);
+    let last = (((len + margin) / spacing).ceil() as usize + 2).min(count - 1);
+    let mut counts: Vec<usize> = [rows / 4, rows / 2, rows * 3 / 4]
+        .into_iter()
+        .map(|r| {
+            let row: Vec<f32> = (first..=last)
+                .map(|i| f32::from(strip.get_pixel(i as u32, r).0[0]))
+                .collect();
+            let (bits, _) = binarize(&row);
+            let mut bars = usize::from(bits[0]);
+            for pair in bits.windows(2) {
+                if pair[1] && !pair[0] {
+                    bars += 1;
+                }
+            }
+            bars
+        })
+        .collect();
+    counts.sort_unstable();
+    let bars = counts[1];
+
+    Some(Extent {
+        quad,
+        paint,
+        strip,
+        bars,
+        clipped: up.clipped || down.clipped,
+    })
 }
 
 /// Finds where the symbol really starts and ends along the decoder's scan
@@ -185,7 +279,7 @@ pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
 /// apart when it read the row reversed). So: take the whole line across the
 /// image, start from the points' midpoint and grow outward until a quiet zone
 /// on each side.
-fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt)> {
+fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt, f32)> {
     let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
     let len = (dx * dx + dy * dy).sqrt();
     // Coincident points carry no direction; the decoder scans rows.
@@ -250,10 +344,11 @@ fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt)> {
     // widths is quiet zone (the widest element in any supported 1D symbology
     // is four modules). The typical width is re-estimated as the span grows.
     let (mut first, mut last) = (here, here);
+    let mut quiet = 8;
     for _ in 0..6 {
         let mut widths: Vec<usize> = runs[first..=last].iter().map(|r| r.2).collect();
         widths.sort_unstable();
-        let quiet = (widths[widths.len() / 2] * 6).max(8);
+        quiet = (widths[widths.len() / 2] * 6).max(8);
         let (was_first, was_last) = (first, last);
         while first > 0 && (runs[first - 1].0 || runs[first - 1].2 < quiet) {
             first -= 1;
@@ -275,9 +370,17 @@ fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt)> {
     if !runs[first].0 || last - first < 8 {
         return None;
     }
+    // Both ends must be a real quiet zone inside the image. A symbol that runs
+    // off the edge (of the frame, or of a crop) ends there without one, and
+    // what is left of it can parse as something else.
+    let quiet_before = first > 0 && !runs[first - 1].0 && runs[first - 1].2 >= quiet;
+    let quiet_after = last + 1 < runs.len() && !runs[last + 1].0 && runs[last + 1].2 >= quiet;
+    if !quiet_before || !quiet_after {
+        return None;
+    }
     let start = runs[first].1 as f32 - origin as f32;
     let end = (runs[last].1 + runs[last].2 - 1) as f32 - origin as f32;
-    Some((at(start), at(end)))
+    Some((at(start), at(end), quiet as f32))
 }
 
 /// Thresholds a scan line at the midpoint of its range. Returns the bits and

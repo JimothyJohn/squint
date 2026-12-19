@@ -40,19 +40,23 @@ Studio, all passes in parallel:
 
 | Scene | Read | Decode time | Notes |
 |---|---|---|---|
-| upright | 9 / 9 | 251 ms | all by `raw` |
-| rotated 8° | 9 / 9 | 367 ms | |
-| rotated 90° | 9 / 9 | 500 ms | |
-| rotated 180° | 9 / 9 | 446 ms | |
-| rotated 45° | 9 / 9 | 319 ms | 1D codes by `rot45` |
-| rotated 135° | 8 / 9 | 337 ms | ITF missed |
-| rotated 20° | 3 / 9 | 350 ms | 1D codes are outside the decoder's skew tolerance, and 25° off the `rot45` pass |
-| inverted polarity | 9 / 9 | 218 ms | all by `invert` |
-| low contrast with a brightness ramp | 9 / 9 | 195 ms | 2D codes by `contrast` |
-| half size (narrowest bar about 1.5 px) | 4 / 9 | 59 ms | every 1D code missed |
-| blur sigma 2 px (narrowest bar about 3 px) | 4 / 9 | 344 ms | every 1D code missed |
-| one Code128, 2592x1944, heavy blur | 1 / 1 | 705 ms | only by `down2` |
-| random rectangles, no codes | 0 decoded | 542 ms | no false reads |
-| uniform noise, no codes | 0 decoded | 284 ms | no false reads |
+| upright | 9 / 9 | 275 ms | all by `raw` |
+| rotated 8° | 9 / 9 | 414 ms | |
+| rotated 90° | 9 / 9 | 474 ms | |
+| rotated 180° | 9 / 9 | 490 ms | |
+| rotated 45° | 9 / 9 | 702 ms | 1D codes by `rot45` |
+| rotated 135° | 8 / 9 | 627 ms | ITF missed |
+| rotated 20° | 2 / 9 | 325 ms | 1D codes are outside the decoder's skew tolerance, and 25° off the `rot45` pass |
+| inverted polarity | 9 / 9 | 160 ms | all by `invert` |
+| low contrast with a brightness ramp | 9 / 9 | 227 ms | 2D codes by `contrast` |
+| half size (narrowest bar about 1.5 px) | 4 / 9 | 82 ms | every 1D code missed |
+| blur sigma 2 px (narrowest bar about 3 px) | 4 / 9 | 355 ms | every 1D code missed |
+| one Code128, 2592x1944, heavy blur | 1 / 1 | 592 ms | only by `down2` |
+| random rectangles, no codes | 0 decoded | 505 ms | no false reads |
+| uniform noise, no codes | 0 decoded | 260 ms | no false reads |
 
-No scene produced a wrong value.
+No scene above produced a wrong value. The test suite's adversarial scenes
+(torn, truncated and spliced 1D codes at 0, 45 and 90 degrees) did, twice, before
+the bar-count and full-height quiet-zone checks went in: a slice of a larger
+code read as a UPC-E or EAN-8. Those scenes are in `crates/squint-core/tests/`
+and now decode to the drawn value or to nothing.

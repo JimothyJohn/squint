@@ -26,7 +26,9 @@ pub enum Variant {
     /// Inverted polarity (light-on-dark marks, e.g. laser etch).
     Invert,
     /// Rotated 45° either way, for 1D codes lying on a diagonal. The decoder
-    /// already handles 0° and 90°.
+    /// already handles 0° and 90°. The corners the rotation uncovers are
+    /// filled black, never white: white would pass for a quiet zone beside a
+    /// symbol the crop cut through.
     Rot45,
     Rot135,
 }
@@ -93,8 +95,8 @@ impl Variant {
                 imageops::invert(&mut img);
                 Some((img, Affine::IDENTITY))
             }
-            Variant::Rot45 => Some(rotate_expand(&stretch(src), 45.0, 255)),
-            Variant::Rot135 => Some(rotate_expand(&stretch(src), 135.0, 255)),
+            Variant::Rot45 => Some(rotate_expand(&stretch(src), 45.0, 0)),
+            Variant::Rot135 => Some(rotate_expand(&stretch(src), 135.0, 0)),
         }
     }
 }

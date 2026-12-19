@@ -1,6 +1,7 @@
 //! The decode loop: per-pass multi-symbol search, 1D verification, merging.
 
 use std::collections::HashSet;
+use std::panic::{self, AssertUnwindSafe};
 
 use image::{GrayImage, Luma};
 use imageproc::drawing::draw_polygon_mut;
@@ -34,7 +35,7 @@ fn same_place(a: &Detection, b: &Detection) -> bool {
 }
 
 /// Symbologies the decoder is asked for, with the name used in records.
-const FORMATS: [(BarcodeFormat, &str, bool); 19] = [
+const FORMATS: [(BarcodeFormat, &str, bool); 18] = [
     (BarcodeFormat::CODE_128, "Code128", true),
     (BarcodeFormat::CODE_39, "Code39", true),
     (BarcodeFormat::CODE_93, "Code93", true),
@@ -53,7 +54,6 @@ const FORMATS: [(BarcodeFormat, &str, bool); 19] = [
     (BarcodeFormat::PDF_417, "PDF417", false),
     (BarcodeFormat::AZTEC, "Aztec", false),
     (BarcodeFormat::MAXICODE, "MaxiCode", false),
-    (BarcodeFormat::TELEPEN, "Telepen", true),
 ];
 
 /// 1D symbologies with no mandatory check character: both verification bands
@@ -136,25 +136,46 @@ pub fn decode_variant(
         let crop = image::imageops::crop_imm(&src, r.x, r.y, r.w, r.h).to_image();
         if let Some((img, to_crop)) = variant.prepare(&crop) {
             let to_frame = to_crop.then_translate(r.x as f32, r.y as f32);
-            out.extend(find_all(img, &to_frame, dims, variant, opts.max_symbols));
+            out.extend(find_all(
+                img,
+                &to_frame,
+                dims,
+                variant,
+                opts.max_symbols,
+                true,
+            ));
         }
     }
     if variant == Variant::Raw || regions.is_empty() {
         if let Some((img, to_frame)) = variant.prepare(&src) {
-            out.extend(find_all(img, &to_frame, dims, variant, opts.max_symbols));
+            out.extend(find_all(
+                img,
+                &to_frame,
+                dims,
+                variant,
+                opts.max_symbols,
+                false,
+            ));
         }
     }
-    dedupe(out)
+    let mut out = dedupe(out);
+    out.truncate(opts.max_symbols);
+    out
 }
 
 /// Finds symbols one at a time, painting each one out before looking again.
 fn find_all(
-    mut work: GrayImage,
+    pristine: GrayImage,
     to_frame: &Affine,
     frame: (u32, u32),
     variant: Variant,
     max_symbols: usize,
+    is_crop: bool,
 ) -> Vec<Detection> {
+    // Symbols are measured and cross-checked on the untouched image; only the
+    // search runs on the copy that gets painted, so painting one symbol out
+    // can never clip the outline of its neighbour.
+    let mut work = pristine.clone();
     let mut reader = MultiUseMultiFormatReader::default();
     let mut wanted = hints(None);
     let mut skipped: Vec<BarcodeFormat> = Vec::new();
@@ -174,24 +195,32 @@ fn find_all(
         };
         let points: Vec<Pt> = result.getPoints().iter().map(|p| (p.x, p.y)).collect();
 
-        let (quad, accepted) = if linear {
+        let (quad, paint, accepted) = if linear {
             if points.len() < 2 {
                 break;
             }
             let (p0, p1) = (points[0], points[points.len() - 1]);
-            match linear_extent(&work, p0, p1) {
+            match linear_extent(&pristine, p0, p1) {
                 Some(extent) => {
-                    let ok = confirm(&extent.strip, &result, name);
-
-                    (extent.quad, ok)
+                    // Bars that run off the edge of a region crop are only
+                    // part of the symbol's height; the region that holds it
+                    // whole reports it. At the edge of the frame itself there
+                    // is no more to see, so that read stands.
+                    let ok = !(is_crop && extent.clipped)
+                        && bars_match(name, result.getText(), extent.bars)
+                        && confirm(&extent.strip, &result, name);
+                    (extent.quad, extent.paint, ok)
                 }
                 // No measurable bar height: not trusted, but paint the scan
                 // line out so the search moves on.
-                None => (thin_quad(p0, p1), false),
+                None => {
+                    let thin = thin_quad(p0, p1);
+                    (thin, thin, false)
+                }
             }
         } else {
-            match locate_matrix(&work, &points, name, &result) {
-                Some(q) => (q, true),
+            match locate_matrix(&pristine, &points, name, &result) {
+                Some(q) => (q, q, true),
                 // The decoder read it but its points do not lead back to it.
                 // Without a location there is nothing to report or to paint
                 // out. Stop asking for that symbology in this pass so the
@@ -218,7 +247,7 @@ fn find_all(
                 });
             }
         }
-        paint_out(&mut work, &quad, fill);
+        paint_out(&mut work, &paint, fill);
     }
     out
 }
@@ -250,7 +279,10 @@ fn decode_one(
 ) -> Option<RXingResult> {
     let (w, h) = img.dimensions();
     let source = Luma8Source::new_with_slice(img.as_raw(), w, h).ok()?;
-    match binarize {
+    // The decoder has arithmetic that overflows on odd input (seen in its
+    // Telepen reader). Where panics unwind, a panic is a failed read and the
+    // reader is replaced, since its state can no longer be trusted.
+    let attempt = panic::catch_unwind(AssertUnwindSafe(|| match binarize {
         Binarize::Hybrid => {
             let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(source));
             reader.decode_with_hints(&mut bitmap, hints).ok()
@@ -259,6 +291,40 @@ fn decode_one(
             let mut bitmap = BinaryBitmap::new(GlobalHistogramBinarizer::new(source));
             reader.decode_with_hints(&mut bitmap, hints).ok()
         }
+    }));
+    match attempt {
+        Ok(result) => result,
+        Err(_) => {
+            *reader = MultiUseMultiFormatReader::default();
+            None
+        }
+    }
+}
+
+/// Whether the number of bars seen between the quiet zones is the number this
+/// symbology needs for this text.
+///
+/// The two-band cross-check cannot catch a systematic misread: a damaged code
+/// of one symbology that happens to parse as another reads the same way on
+/// every scan line (a torn Telepen was reported as a UPC-E this way). Bar
+/// count can. It is fixed for the EAN/UPC family, the very ones with a weak
+/// check digit, and follows from the text length for the symbologies with no
+/// check character at all. The rest carry stronger checksums and are left to
+/// the band check.
+fn bars_match(name: &str, text: &str, bars: usize) -> bool {
+    let len = text.chars().count();
+    match name {
+        "UPCE" => bars == 17,
+        "EAN8" => bars == 22,
+        "EAN13" | "UPCA" => bars == 30,
+        // Start (2 bars), five bars per digit pair, stop (2 bars).
+        "ITF" => bars == len / 2 * 5 + 4,
+        // Five bars per character, plus start and stop characters.
+        "Code39" => bars == (len + 2) * 5,
+        // Four bars per character; the text may or may not carry the start
+        // and stop characters.
+        "Codabar" => bars == len * 4 || bars == (len + 2) * 4,
+        _ => true,
     }
 }
 

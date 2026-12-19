@@ -101,7 +101,8 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeOptions {
     pub mode: Mode,
-    /// Upper bound on symbols reported per pass.
+    /// Upper bound on symbols reported per pass, to bound the work on a
+    /// pathological frame. Anything past it is silently not reported.
     pub max_symbols: usize,
 }
 
@@ -109,7 +110,7 @@ impl Default for DecodeOptions {
     fn default() -> Self {
         Self {
             mode: Mode::default(),
-            max_symbols: 16,
+            max_symbols: 64,
         }
     }
 }

@@ -95,8 +95,11 @@ camera scan, the input file for `squint file`. `variant` is the preprocessing
 pass that found the symbol.
 
 Symbology names: `Code128`, `Code39`, `Code93`, `EAN13`, `EAN8`, `UPCA`,
-`UPCE`, `ITF`, `Codabar`, `DataBar`, `DataBarExpanded`, `Telepen`,
-`DataMatrix`, `QR`, `MicroQR`, `rMQR`, `PDF417`, `Aztec`, `MaxiCode`.
+`UPCE`, `ITF`, `Codabar`, `DataBar`, `DataBarExpanded`, `DataMatrix`, `QR`,
+`MicroQR`, `rMQR`, `PDF417`, `Aztec`, `MaxiCode`.
+
+Telepen is deliberately not decoded: rxing 0.9.4's Telepen reader overflows on
+damaged input.
 
 ## How decoding works
 
@@ -114,7 +117,10 @@ Symbology names: `Code128`, `Code39`, `Code93`, `EAN13`, `EAN8`, `UPCA`,
 4. **Exact or absent.** A 1D read is located from the image (the decoder's own
    points are not reliable), resampled upright, cut into two bands, and each
    band is decoded again; a band that reads something else rejects it, and
-   symbologies with no check character need both bands to agree. A 2D read must
+   symbologies with no check character need both bands to agree. For the
+   EAN/UPC family, ITF, Code39 and Codabar the number of bars between the
+   quiet zones must also be the number that symbology needs for that text,
+   which is what stops a damaged code of one kind being read as another. A 2D read must
    decode again from its own patch. Two different reads of one place are both
    dropped, except that a 2D read beats a 1D one.
 5. **Merge.** Same symbology and text at the same place is one symbol,
