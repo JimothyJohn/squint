@@ -28,6 +28,7 @@ use tokio_stream::wrappers::WatchStream;
 use tokio_stream::StreamExt;
 
 use crate::record::{self, ScanRecord};
+use crate::site;
 use crate::source::Hub;
 use crate::watch::Stability;
 
@@ -91,6 +92,9 @@ pub fn run(hub: Hub, port: u16, log: PathBuf, images: PathBuf, watch: bool) -> R
         .route("/api/live", get(live))
         .route("/api/log", get(log_tail))
         .route("/api/scan", post(scan))
+        .route("/docs", get(site::redirect))
+        .route("/docs/", get(site::index))
+        .route("/docs/{*path}", get(site::file))
         .with_state(app.clone());
 
     let runtime = tokio::runtime::Builder::new_multi_thread()

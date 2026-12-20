@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- Assembled by scripts/site.sh from docs/src/record.html. Edit that file, then run make site. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>squint · The record</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<nav class="navbar" aria-label="squint docs">
+  <div class="wrap">
+    <a class="home" href="index.html">squint</a>
+    <ul>
+      <li><a href="index.html">Start here</a></li>
+      <li><a href="how.html">How it reads</a></li>
+      <li><a href="exact.html">No wrong reads</a></li>
+      <li><a href="use.html">Using it</a></li>
+      <li><a href="record.html" aria-current="page">The record</a></li>
+      <li><a href="embedded.html">The camera board</a></li>
+      <li><a href="measured.html">Measured</a></li>
+      <li><a href="glossary.html">Glossary</a></li>
+    </ul>
+    <a class="live" href="../">live view</a>
+  </div>
+</nav>
+
+<header class="band">
+  <div class="wrap">
+    <p class="eyebrow">The output · schema 1</p>
+    <h1>One line per scan, and nothing in it is interpreted</h1>
+    <p class="lede">The log is a plain text file. Each line is one scan, written as JSON: when it happened, which picture it came from, and the codes found. Lines are only ever added.</p>
+  </div>
+</header>
+
+<main>
+<section>
+<div class="wrap">
+  <h2>A record</h2>
+  <p>This is the record for the rendered label on <a href="how.html">How it reads</a>, shortened to two of its nine codes and wrapped here for reading. In the file it is a single line.</p>
+<pre>{
+  "schema": 1,
+  "scan_id": "01a2919b-5852-7035-ae84-ea6a9d805841",
+  "timestamp": "2026-12-20T04:00:06.738288Z",
+  "station_id": "the-computers-name.local",
+  "image_sha256": "c1c9e40465d770c073df56962ec9c82c159c01a916e36bbf72c97b500aa79c61",
+  "image_path": "scratch/synth/label.png",
+  "image_size": [1920, 1080],
+  "decode_ms": 279,
+  "symbols": [
+    {"symbology": "Code128", "text": "SN:ABC123456789", "bbox": [147, 80, 504, 119], "variant": "raw"},
+    {"symbology": "QR", "text": "https://example.com/q?id=77", "bbox": [1313, 93, 234, 234], "variant": "raw"}
+  ]
+}</pre>
+  <div class="scroll"><table>
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td class="k">schema</td><td>The version of this layout. Always 1 so far.</td></tr>
+      <tr><td class="k">scan_id</td><td>A unique id for the scan (a version-7 UUID, which sorts by time). A saved frame is named after it.</td></tr>
+      <tr><td class="k">timestamp</td><td>When the record was made, in UTC.</td></tr>
+      <tr><td class="k">station_id</td><td>The name of the computer that made it.</td></tr>
+      <tr><td class="k">image_sha256</td><td>A fingerprint of the picture file's bytes: the saved frame for a camera scan, the input file for <code>squint file</code>. It ties the record to one exact picture.</td></tr>
+      <tr><td class="k">image_path</td><td>Where that picture is, if it was kept. May be absent.</td></tr>
+      <tr><td class="k">image_size</td><td>Width and height of the picture in pixels.</td></tr>
+      <tr><td class="k">decode_ms</td><td>How long the reading took, in milliseconds. Capture and saving are not included.</td></tr>
+      <tr><td class="k">symbols</td><td>The codes found. Empty when nothing was read: an empty scan is still a record.</td></tr>
+      <tr><td class="k">symbols[].symbology</td><td>The kind of code, from the list below.</td></tr>
+      <tr><td class="k">symbols[].text</td><td>The characters in the code, exactly as read.</td></tr>
+      <tr><td class="k">symbols[].bbox</td><td>Where it was: left, top, width, height, in pixels of the picture. For a striped code the box holds the bars and not the blank margins.</td></tr>
+      <tr><td class="k">symbols[].variant</td><td>Which <a href="how.html#passes">pass</a> found it first.</td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>What a record does not tell you</h2>
+  <ul>
+    <li><b>What a value means.</b> There is no field saying a code is a serial number, a part number or a web address. That belongs to whatever reads the log.</li>
+    <li><b>How sure it is.</b> There is no confidence score. A value either passed <a href="exact.html">every check</a> and is listed, or it is not there.</li>
+    <li><b>That it saw everything.</b> A code missing from the list may be on the object and unread. Absence is not evidence that a code is absent.</li>
+    <li><b>Order.</b> The codes are not sorted by position or importance.</li>
+    <li><b>Which object.</b> Two scans of the same object are two records. Nothing links them.</li>
+  </ul>
+</div>
+</section>
+
+<section id="names">
+<div class="wrap">
+  <h2>Symbology names</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Shape</th><th>Names used in records</th></tr></thead>
+    <tbody>
+      <tr><td>Striped (1D)</td><td class="k">Code128 Code39 Code93 EAN13 EAN8 UPCA UPCE ITF Codabar DataBar DataBarExpanded</td></tr>
+      <tr><td>Square or stacked (2D)</td><td class="k">DataMatrix QR MicroQR rMQR PDF417 Aztec MaxiCode</td></tr>
+    </tbody>
+  </table></div>
+  <p>The first nine striped kinds and Data Matrix, QR, PDF417 and Aztec are covered by tests. DataBar, DataBarExpanded, MicroQR, rMQR and MaxiCode are asked for but untested. Telepen is <a href="exact.html">deliberately not read</a>.</p>
+</div>
+</section>
+
+<section id="when">
+<div class="wrap">
+  <h2>When a record is written</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>How</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td>Scan button, <code>squint scan</code></td><td>Once, each time it is pressed or run, whether or not anything was read.</td></tr>
+      <tr><td><code>squint file</code></td><td>One per picture, printed. Added to a log only with <code>--out</code>.</td></tr>
+      <tr><td><code>squint watch</code>, <code>serve --watch</code></td><td>When the same non-empty set of codes has been read in three frames in a row and differs from the last set recorded. Taking the object away (three empty frames in a row) re-arms it, so putting the same object back records it again.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Each record is written to the file in one piece, so two things writing at once cannot interleave their lines.</p>
+</div>
+</section>
+
+<section id="grading">
+<div class="wrap">
+  <h2>Grading: expected files</h2>
+  <p>To know whether squint read a real object correctly, someone writes down what is printed on it, by eye, from the object. Not from squint's output: that would grade the reader against itself. The file sits beside the saved picture:</p>
+<pre>fixtures/images/ram-label-01.png
+fixtures/expected/ram-label-01.json    {"symbols": [{"symbology": "Code128", "text": "ABC123"}]}</pre>
+  <p><code>squint file --report fixtures/images/*</code> (or <code>make report</code>) then prints, for the whole set, how many expected codes were read, per kind of code and per pass, with times. It exits with code 2 if any picture produced a value that is not in its expected file, which is the one result that must never happen. A miss does not fail it. The same pictures run in the test suite, where a picture with no expected file is a failure.</p>
+  <p>There are no real pictures in the set yet.</p>
+</div>
+</section>
+</main>
+
+<footer><div class="wrap">squint docs. Sources in docs/src; <code>make site</code> assembles them and <code>squint serve</code> carries them at <code>/docs/</code>. The code is the authority: where a page and the source disagree, the page is wrong.</div></footer>
+</body>
+</html>

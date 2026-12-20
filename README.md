@@ -70,6 +70,19 @@ it beyond the local network.**
 One capture thread owns the camera; the stream, the Scan button and `--watch`
 all read from it.
 
+## Docs site
+
+`docs/` holds a small site that explains what squint is, how it reads, why a
+value is exact or absent, and what has been measured, with a reading path per
+role. `squint serve` carries it at `/docs/` (the "How it works" button on the
+page), or open `docs/index.html` from a checkout.
+
+The pages are assembled from `docs/src/*.html` by `make site`, which writes the
+shared head and navbar. The assembled `docs/*.html` are committed because the
+binary embeds them; `make lint` fails if they are stale. To add a page, add its
+source, a line to `NAV` in `scripts/site.sh` and an entry in
+`crates/squint-cli/src/site.rs`.
+
 ## Scan record (schema 1)
 
 One JSON object per line, append-only:
