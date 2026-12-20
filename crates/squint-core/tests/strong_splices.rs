@@ -349,11 +349,60 @@ fn scene(bars: &GrayImage, module: u32, print: bool, deg: f64, seed: u64) -> Gra
 
 const ANGLES: [f64; 9] = [0.0, 5.0, -5.0, 9.0, -9.0, 15.0, -15.0, 25.0, -25.0];
 
+/// Whether every row a reader may use prints exactly M: every bar row whose
+/// quiet zones (six modules each side, the lenient Code128/Code93 rule) are
+/// free of ink and with no print over its bars, in the level scene. If so,
+/// nothing visible tells the scene from a label printed with M over its
+/// middle, so reading M is right: the clean rows print it and nothing else.
+/// Computed from the drawing, not from the decoder.
+fn m_on_every_clean_row(
+    pair: &Pair,
+    top: f64,
+    bottom: f64,
+    module: u32,
+    bars: &GrayImage,
+    level: &GrayImage,
+) -> bool {
+    let w = pair.seq_a.len().max(pair.seq_b.len());
+    let m_seq = if pair.name == "Code128" {
+        modules_code128_set_b(&pair.m)
+    } else {
+        modules(F::CODE_93, &pair.m)
+    };
+    let at = |s: &[bool], k: usize| s.get(k).copied().unwrap_or(false);
+    let o = 60 + 30 * module; // where `scene` puts the bars
+    let (bw, h) = bars.dimensions();
+    let mut clean = 0;
+    for y in 0..h {
+        let dark = |x: u32| level.get_pixel(x, o + y).0[0] < 128;
+        let quiet = !(o - 6 * module..o).any(dark) && !(o + bw..o + bw + 6 * module).any(dark);
+        let over = (0..bw).any(|x| dark(o + x) && bars.get_pixel(x, y).0[0] > 128);
+        if !quiet || over {
+            continue;
+        }
+        clean += 1;
+        let seam = top + (bottom - top) * y as f64 / (h - 1) as f64;
+        let prints_m = (0..w).all(|k| {
+            let v = if (k as f64) < seam {
+                at(&pair.seq_a, k)
+            } else {
+                at(&pair.seq_b, k)
+            };
+            v == at(&m_seq, k)
+        });
+        if !prints_m {
+            return false;
+        }
+    }
+    clean > 0
+}
+
 /// Crafted pairs joined along a diagonal seam. The seam's two ends are drawn
 /// from: before the first difference (that end of the seam reads B), the
 /// middle of the zone (reads M), after the last (reads A); every geometry
 /// leaves M on a band of rows but not on all of them. Both orientations: A
-/// upper-left and B lower-right, and the reverse.
+/// upper-left and B lower-right, and the reverse. Where print covers every
+/// row that is not M (see `m_on_every_clean_row`), M is allowed too.
 fn crafted_diagonal(name: &str, seed0: u64, n: u64) {
     let mut t = Tally::default();
     for seed in seed0..seed0 + n {
@@ -377,19 +426,34 @@ fn crafted_diagonal(name: &str, seed0: u64, n: u64) {
         let print = rng.range(0, 2) == 0;
         let deg = ANGLES[rng.range(0, ANGLES.len() as u32) as usize];
         let bars = seam_bars(&pair.seq_a, &pair.seq_b, ends[i], ends[j], module, rows);
-        let img = scene(&bars, module, print, deg, seed);
+        let level = scene(&bars, module, print, 0.0, seed);
+        let m_alone = m_on_every_clean_row(&pair, ends[i], ends[j], module, &bars, &level);
+        let img = if deg == 0.0 {
+            level
+        } else {
+            rotate(&level, deg, 240)
+        };
+        let mut allowed = vec![pair.a.as_str(), pair.b.as_str()];
+        if m_alone {
+            allowed.push(pair.m.as_str());
+        }
         let tag = format!(
-            "seed {seed}: {name} A {:?} / B {:?} (mixture {:?}), seam {:.0}->{:.0} of {len} modules, zone {:?}, {module} px, {} rows{}, {deg}°",
+            "seed {seed}: {name} A {:?} / B {:?} (mixture {:?}{}), seam {:.0}->{:.0} of {len} modules, zone {:?}, {module} px, {} rows{}, {deg}°",
             pair.a,
             pair.b,
             pair.m,
+            if m_alone {
+                ", printed on every clean row: allowed"
+            } else {
+                ""
+            },
             ends[i],
             ends[j],
             pair.zone,
             rows / module,
             if print { ", print tight round the bars" } else { "" }
         );
-        t.judge(&tag, &img, pair.name, &[&pair.a, &pair.b]);
+        t.judge(&tag, &img, pair.name, &allowed);
     }
     t.finish(&format!(
         "{name} crafted diagonal splices, seeds {seed0}..{}",
