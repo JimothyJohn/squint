@@ -328,20 +328,32 @@ fn bars_match(name: &str, text: &str, bars: usize) -> bool {
     }
 }
 
-/// Cross-checks a 1D read: the upright strip is cut into an upper and a lower
-/// band and each is decoded on its own. A band that reads something else
-/// rejects the symbol; at least one band (both, for symbologies without a
-/// check character) must reproduce the text.
+/// Cross-checks a 1D read: the upright strip is cut into bands across its
+/// height and each is decoded on its own. A band that reads something else
+/// rejects the symbol.
+///
+/// A symbology with a check character gets two bands, and one of them must
+/// reproduce the text. One without (Code 39, ITF, Codabar) gets four, and all
+/// must: where two such codes are joined along a slanted seam, a scan line
+/// that meets the seam between two characters reads a clean mixture, and so
+/// does every line a little above and below it, which is enough to satisfy
+/// two halves. Further out the seam falls inside a character, and the outer
+/// quarters cannot read the mixture.
 fn confirm(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
     let (w, h) = strip.dimensions();
     if h < 6 {
         return false;
     }
+    let unchecked = UNCHECKED.contains(&name);
+    // Quarters need a few rows each to be worth decoding.
+    let bands = if unchecked && h >= 12 { 4 } else { 2 };
+    let rows = h / bands;
     let only = hints(Some(*result.getBarcodeFormat()));
     let mut reader = MultiUseMultiFormatReader::default();
-    let half = h / 2;
     let mut agree = 0;
-    for (top, rows) in [(0, half), (h - half, half)] {
+    for i in 0..bands {
+        // The last band ends on the strip's last row.
+        let top = if i + 1 == bands { h - rows } else { i * rows };
         let start = (top * w) as usize;
         let band = &strip.as_raw()[start..start + (rows * w) as usize];
         let Some(band) = GrayImage::from_raw(w, rows, band.to_vec()) else {
@@ -355,8 +367,8 @@ fn confirm(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
             None => {}
         }
     }
-    if UNCHECKED.contains(&name) {
-        agree == 2
+    if unchecked {
+        agree == bands
     } else {
         agree >= 1
     }
