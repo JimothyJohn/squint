@@ -41,12 +41,34 @@
   <div class="scroll"><table class="status">
     <thead><tr><th>State</th><th>Test</th><th>Where it stands</th></tr></thead>
     <tbody>
-      <tr><td><span class="st est">0 OF 20</span></td><td>Reads every barcode on at least 20 different real objects, including at least one striped and one square kind, with no wrong values.</td><td>No real object has been scanned. The microscope captures; the one frame saved so far shows an empty mat.</td></tr>
-      <tr><td><span class="st est">NOT SEEN</span></td><td>The web page shows the live view with boxes on the codes, from a laptop on the network.</td><td>The page is served with the microscope as its source and every route answers. Nobody building it has looked at it in a browser, and no real code has been in view to box.</td></tr>
+      <tr><td><span class="st est">0 OF 20</span></td><td>Reads every barcode on at least 20 different real objects, including at least one striped and one square kind, with no wrong values.</td><td>No real object has been read. The first one tried, a RAM module label, gave nothing: see <a href="#real">below</a>.</td></tr>
+      <tr><td><span class="st est">NOT SEEN</span></td><td>The web page shows the live view with boxes on the codes, from a laptop on the network.</td><td>The page is served with the microscope as its source and every route answers. Nobody building it has looked at it in a browser, and no real code has been boxed.</td></tr>
       <tr><td><span class="st">COMPILES</span></td><td>The reading code builds for the ESP32-S3.</td><td>It compiles as a library. Not linked, loaded or run.</td></tr>
-      <tr><td><span class="st est">NOT MEASURED</span></td><td>From pressing Scan to a record in under 1 second on the Mac Studio.</td><td>Reading alone took 129 ms on a real 3200 × 1800 frame with nothing in it, and 160 to 700 ms on rendered 1920 × 1080 labels. The whole path, with codes in view at full size, has not been timed.</td></tr>
+      <tr><td><span class="st est">NOT MEASURED</span></td><td>From pressing Scan to a record in under 1 second on the Mac Studio.</td><td>Reading alone took 129 ms on a real 3200 × 1800 frame of an empty mat, 479 ms on the RAM label frame, and 160 to 700 ms on rendered 1920 × 1080 labels. The whole path from button to record has not been timed.</td></tr>
     </tbody>
   </table></div>
+</div>
+</section>
+
+<section id="real">
+<div class="wrap">
+  <h2>The first real label</h2>
+  <p>A RAM module under the microscope, Dec 19, 2026. One frame, 3200 × 1800. The label carries one barcode with the serial number printed beneath it.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Kind and text</td><td>Code 128, <code>1605A5000473338</code>. Read by squint from a cleaned-up copy (last row), and it matches the serial printed under the bars.</td></tr>
+      <tr><td>Size in the frame</td><td>About 1470 × 110 pixels once levelled</td></tr>
+      <tr><td>Thinnest bar</td><td>About 8 pixels, judged by eye. Resolution is not the problem.</td></tr>
+      <tr><td>Tilt</td><td>About 10° from level</td></tr>
+      <tr><td>Margins</td><td>Print sits close to both ends of the bars, and the part number above overlaps their tops.</td></tr>
+      <tr><td>As captured</td><td><b>Nothing read.</b> 479 ms.</td></tr>
+      <tr><td>Turned level by 6° to 14°</td><td>Nothing read.</td></tr>
+      <tr><td>Levelled, bars cut out and placed on plain white</td><td>Read, by the <code>raw</code> pass, in 88 ms.</td></tr>
+    </tbody>
+  </table></div>
+  <p>So two things stand between this label and a read. The tilt: the code is long and low, so at 10° no level line crosses all of its bars, and the nearest turned pass is 45°. And the print around it: levelling alone was not enough, and removing the neighbouring print was. Which step refuses it has not been established. The likely one is squint's own check that a striped code has a blank margin at both ends, which this label does not leave much of; that check is what stopped the <a href="exact.html#slice">wrong reads</a>, so loosening it has to be done against those tests.</p>
+  <p>The frame is not in the test set yet. It goes in together with the change that makes it read.</p>
 </div>
 </section>
 
@@ -85,12 +107,14 @@
     <thead><tr><th>What</th><th class="n">Time</th><th>On what</th></tr></thead>
     <tbody>
       <tr><td>A recorded scan, reading only</td><td class="n">160–700 ms</td><td>rendered 1920 × 1080 labels, ten passes at once</td></tr>
-      <tr><td>A recorded scan, reading only</td><td class="n">129 ms</td><td>one real microscope frame, 3200 × 1800, nothing in view</td></tr>
+      <tr><td>A recorded scan, reading only</td><td class="n">129 ms</td><td>a real microscope frame, 3200 × 1800, an empty mat</td></tr>
+      <tr><td>A recorded scan, reading only</td><td class="n">479 ms</td><td>the RAM label frame, 3200 × 1800, nothing read</td></tr>
       <tr><td>Ten passes one after another</td><td class="n">963 ms</td><td>the upright rendered label. <code>raw</code> alone is 257 ms, <code>rot45</code> and <code>rot135</code> about 200 ms each.</td></tr>
-      <tr><td>One round of the live boxes</td><td class="n">1.7–5.7 s</td><td>the microscope at 3200 × 1800 with nothing in view, while also streaming</td></tr>
+      <tr><td>One round of the live boxes</td><td class="n">0.15 s</td><td>the empty-mat frame replayed as the feed</td></tr>
+      <tr><td>One round of the live boxes</td><td class="n">0.9 s</td><td>the RAM label frame replayed as the feed, nothing read</td></tr>
     </tbody>
   </table></div>
-  <p>The last row is a known fault. The live boxes run <code>raw</code> and <code>contrast</code>, and when those find nothing they run the other eight passes one after another on a single thread at full size. With nothing readable in view that is the slow path every time, so the boxes trail the picture by seconds. Pressing Scan takes the fast route and is not affected.</p>
+  <p>The live boxes run <code>raw</code> and <code>contrast</code>, then the other eight passes only if those found nothing. Until Dec 19 the passes ran one after another, and a round on the RAM label frame took about 2.5 s (0.26 s on the empty mat); they now run side by side. All four live figures were taken while the Mac was heavily loaded with unrelated work, and with a stored frame as the feed. On the camera itself, before the change, rounds of 1.7 to 5.7 s were seen; it has not been re-measured there since.</p>
 </div>
 </section>
 
@@ -120,12 +144,10 @@
 <div class="wrap">
   <h2>What happens next</h2>
   <ol>
-    <li>Put a labelled object under the microscope and save a frame into <code>fixtures/images/</code>.</li>
-    <li>Record in <code>docs/test-targets.md</code> each code on it: kind, size in pixels, width of the thinnest bar or cell.</li>
-    <li>Write its expected file by eye from the object, and run <code>make report</code>.</li>
-    <li>Time a pressed Scan end to end at full size.</li>
-    <li>Fix the live-box lag.</li>
-    <li>Repeat for 20 objects. Every capture that exposes a fault stays in the set.</li>
+    <li>Make the RAM label read: handle a tilt between level and 45°, and find which check refuses a code with print in its margins. Its frame and a hand-written expected file go into <code>fixtures/</code> with that change.</li>
+    <li>Time a pressed Scan end to end at full size, and the live boxes on the camera.</li>
+    <li>Look at the web page in a browser.</li>
+    <li>Repeat for 20 objects, recording each in <code>docs/test-targets.md</code>. Every capture that exposes a fault stays in the set.</li>
   </ol>
 </div>
 </section>

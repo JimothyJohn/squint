@@ -12,19 +12,28 @@ budget for the ESP32 port (a 1D bar needs about 2 pixels or more).
 | 1 | HD Pro Webcam C920 | Not used. |
 | 2 | Logi Webcam C920e | Not used. |
 
-From `squint devices` on the Mac Studio, 2026-12-19. Supported resolutions and
-frame rates of the microscope are not recorded yet: they need an open device.
+From `squint devices` on the Mac Studio, 2026-12-19. Opened at its highest
+resolution the microscope delivers 3200x1800 (YUYV, reported as 30 fps).
 
 ## Real targets
 
-None captured yet. The first target is the RAM module label under the
-microscope. A frame could not be taken from the session that built this: macOS
-refuses camera access to SSH shells (see the README). Once `squint snap` has
-run from the desktop session, fill in one row per barcode:
+One so far, 2026-12-19: a RAM module label (part number F4-3000C15Q-16GVRB), one
+3200x1800 frame taken through `squint serve` running as the LaunchAgent. The
+frame is not committed yet; it goes into `fixtures/` with the change that
+makes it decode.
 
 | Object | Frame | Symbology | Text | Size (px) | Narrowest bar/module (px) | Decoded | Pass |
 |---|---|---|---|---|---|---|---|
-| RAM module label | `fixtures/images/…` | | | | | | |
+| RAM module label | not committed | Code128 | `1605A5000473338` | about 1470 x 110, tilted about 10 degrees | about 8 (by eye) | no | - |
+
+The text is what squint read from a cleaned copy (levelled, bars cut out, placed
+on white: `raw`, 88 ms) and it matches the serial printed under the bars. As
+captured it decodes to nothing (479 ms), and so does the frame turned level by
+6 to 14 degrees. Two causes are in play: the tilt (a long, low code at 10
+degrees has no level scan line across all its bars, and the nearest rotated
+pass is 45), and print close to both ends of the bars and overlapping their
+tops, which probably fails the quiet-zone checks. Which check refuses it has
+not been established.
 
 Method for the pixel numbers: open the full-resolution frame, measure the
 symbol's bounding box, and for the narrowest element count pixels across the
