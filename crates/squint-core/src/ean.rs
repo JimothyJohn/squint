@@ -148,7 +148,7 @@ pub fn printed_as(strip: &GrayImage, cols: (usize, usize), symbology: &str, text
 /// dark sample to the last, thresholded half way between the row's extremes.
 /// Edges are placed between samples by interpolation, so a width is good to
 /// a fraction of a pixel.
-fn element_widths(row: &[u8]) -> Option<Vec<f32>> {
+pub(crate) fn element_widths(row: &[u8]) -> Option<Vec<f32>> {
     let lo = f32::from(*row.iter().min()?);
     let hi = f32::from(*row.iter().max()?);
     if hi - lo < 24.0 {

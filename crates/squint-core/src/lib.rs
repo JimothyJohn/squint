@@ -12,6 +12,7 @@
 //! * **Generic output.** A [`Symbol`] is a symbology name, the decoded text and
 //!   where it was found. Nothing here interprets the text.
 
+mod code128;
 mod decode;
 mod ean;
 mod geom;

@@ -12,9 +12,10 @@ use rxing::{
     Reader,
 };
 
+use crate::code128;
 use crate::ean;
 use crate::geom::{quad_centre, quad_contains, Affine, Pt, Rect};
-use crate::locate::{linear_extent, Rules};
+use crate::locate::{linear_extent, Extent, Rules};
 use crate::preprocess::Variant;
 use crate::regions::propose;
 use crate::{DecodeOptions, GrayFrame, Mode, Symbol};
@@ -67,11 +68,12 @@ const FORMATS: [(BarcodeFormat, &str, bool); 18] = [
 /// must agree before one of these is reported.
 const UNCHECKED: [&str; 3] = ["Code39", "ITF", "Codabar"];
 
-/// Symbologies whose own checksum is strong enough to refuse a piece of
-/// another code: Code 128 (modulo 103 over every character, between a start
-/// and a stop pattern) and Code 93 (two check characters). Only these are
-/// read under the lenient rules and from the `deskew` pass; see
-/// [`Rules`].
+/// Symbologies with a checksum over every character: Code 128 (modulo 103,
+/// between a start and a stop pattern) and Code 93 (two check characters).
+/// Only these are read under the lenient rules and from the `deskew` pass;
+/// see [`Rules`]. The checksum alone is not proof (a mixture of two Code 128
+/// symbols passes about once in a hundred), so a read that needed the
+/// lenient rules must also pass [`hardened`].
 const SELF_CHECKING: [&str; 2] = ["Code128", "Code93"];
 
 fn describe(format: &BarcodeFormat) -> Option<(&'static str, bool)> {
@@ -237,14 +239,23 @@ fn find_all(
                     // The stricter checks sit on top of the basic ones. A
                     // read that fails only these still disputes its place.
                     let strict = !basic
-                        || ((!ean::covers(name)
-                            || ean::printed_as(
-                                &extent.strip,
-                                extent.cols,
-                                name,
-                                result.getText(),
-                            ))
-                            && confirm_quarters(&extent.strip, &result, name));
+                        || if self_checking {
+                            // Either the read stands up to the hardened
+                            // checks, or it is one the strict rules would
+                            // have taken on their own.
+                            hardened(&extent, &result, name)
+                                || (variant != Variant::Deskew
+                                    && passes_strict(&pristine, p0, p1, is_crop, &result, name))
+                        } else {
+                            (!ean::covers(name)
+                                || ean::printed_as(
+                                    &extent.strip,
+                                    extent.cols,
+                                    name,
+                                    result.getText(),
+                                ))
+                                && confirm_quarters(&extent.strip, &result, name)
+                        };
                     let verdict = match (basic, strict) {
                         (true, true) => Verdict::Report,
                         (true, false) => Verdict::DisputeOnly,
@@ -409,6 +420,38 @@ fn confirm(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
 fn confirm_quarters(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
     // Quarters need a few rows each to be worth decoding.
     !UNCHECKED.contains(&name) || strip.height() < 12 || bands_agreeing(strip, result, 4) == Some(4)
+}
+
+/// What a Code 128 or Code 93 read must pass when it was taken under the
+/// lenient rules: the bars are the ones its characters print, in every
+/// quarter of the strip (Code 128), and every quarter decodes to the same
+/// text.
+///
+/// One agreeing half is enough for the decoder's scan line and its
+/// neighbours, and that is all a mixture of two symbols needs: the lines
+/// just above and below the one that crossed the seam cross it in nearly the
+/// same place. The quarters further out do not.
+fn hardened(extent: &Extent, result: &RXingResult, name: &str) -> bool {
+    // Quarters need a few rows each to be worth decoding.
+    extent.strip.height() >= 12
+        && (name != "Code128"
+            || code128::printed_as(&extent.strip, extent.cols, result.getRawBytes()))
+        && bands_agreeing(&extent.strip, result, 4) == Some(4)
+}
+
+/// Whether the read also stands under [`Rules::Strict`], the rules every
+/// other 1D symbology is held to: a full quiet zone over the whole height of
+/// the bars on the decoder's own line.
+fn passes_strict(
+    img: &GrayImage,
+    p0: Pt,
+    p1: Pt,
+    is_crop: bool,
+    result: &RXingResult,
+    name: &str,
+) -> bool {
+    linear_extent(img, p0, p1, Rules::Strict)
+        .is_some_and(|e| !(is_crop && e.clipped) && confirm(&e.strip, result, name))
 }
 
 /// Decodes `strip` in `bands` equal bands. Returns how many reproduced the

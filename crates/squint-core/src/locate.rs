@@ -23,8 +23,9 @@ pub enum Rules {
     /// For symbologies with a strong checksum (Code 128, Code 93): a quiet
     /// zone of six narrow elements, the extent measured along the code's own
     /// axis, and quiet zones needed only over the clean rows where print
-    /// covers the rest. A piece of something else cannot pass for one of
-    /// these, so labels with print set tight round the code may be read.
+    /// covers the rest. A piece of something else rarely passes for one of
+    /// these, and the decode step proof-reads what was let in on these
+    /// terms, so labels with print set tight round the code may be read.
     Lenient,
     /// For everything else: a quiet zone of six median runs over the whole
     /// height of the bars, measured on the decoder's own line. A symbology
