@@ -1,0 +1,6 @@
+# Copy to cfg.toml (gitignored) and fill in to build the Wi-Fi viewer.
+# Without a cfg.toml (or the SQUINT_WIFI_SSID / SQUINT_WIFI_PSK environment
+# variables) the firmware streams frames over USB serial instead.
+# The values are compiled into the binary: do not share the .bin.
+wifi_ssid = "your-network"
+wifi_psk = "your-passphrase"
