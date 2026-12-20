@@ -1,0 +1,126 @@
+<!doctype html>
+<!-- Assembled by scripts/site.sh from docs/src/glossary.html. Edit that file, then run make site. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>squint · Glossary</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<nav class="navbar" aria-label="squint docs">
+  <div class="wrap">
+    <a class="home" href="index.html">squint</a>
+    <ul>
+      <li><a href="index.html">Start here</a></li>
+      <li><a href="how.html">How it reads</a></li>
+      <li><a href="exact.html">No wrong reads</a></li>
+      <li><a href="use.html">Using it</a></li>
+      <li><a href="record.html">The record</a></li>
+      <li><a href="embedded.html">The camera board</a></li>
+      <li><a href="measured.html">Measured</a></li>
+      <li><a href="glossary.html" aria-current="page">Glossary</a></li>
+    </ul>
+    <a class="live" href="../">live view</a>
+  </div>
+</nav>
+
+<header class="band">
+  <div class="wrap">
+    <p class="eyebrow">Reference</p>
+    <h1>Every word used here, in a sentence</h1>
+    <p class="lede">Barcode words first, then how squint talks about its own work, then the camera, software and hardware words.</p>
+  </div>
+</header>
+
+<main>
+<section>
+<div class="wrap">
+  <h2>Barcodes</h2>
+  <dl class="terms">
+    <dt>Barcode</dt><dd>A printed pattern a machine can read back as characters. squint calls each one found a <b>symbol</b>.</dd>
+    <dt>Striped code (1D)</dt><dd>Parallel dark bars and light gaps of varying width, read along one line across them. Code 128, Code 39, EAN and UPC are striped.</dd>
+    <dt>Square code (2D)</dt><dd>A grid of dark and light cells read as a whole picture. QR, Data Matrix and Aztec are square; PDF417 is a stack of short striped rows and is treated the same way.</dd>
+    <dt>Symbology</dt><dd>The kind of barcode: the rulebook that says how characters become bars or cells. Two codes can hold the same text in different symbologies.</dd>
+    <dt>Bar, space</dt><dd>A dark stripe and the light gap beside it. Both carry information through their widths.</dd>
+    <dt>Module, cell</dt><dd>The smallest unit of a code: the thinnest bar of a striped code, or one square of a square code. Its width in pixels decides whether a camera can read the code.</dd>
+    <dt>Quiet zone</dt><dd>The blank margin a code needs around it. It tells a reader where the code starts and stops. squint refuses a striped code without one at both ends.</dd>
+    <dt>Check digit, check character</dt><dd>An extra character worked out from the others, so that a misread usually fails to add up. Weak in the short retail codes, absent in Code 39, ITF and Codabar.</dd>
+    <dt>Error correction</dt><dd>Extra data in a square code that lets a reader detect damage and repair it. It is why a square code is trusted over a striped one when the two disagree.</dd>
+    <dt>Code 128</dt><dd>A dense striped code for letters, digits and punctuation, common on shipping and parts labels.</dd>
+    <dt>Code 39</dt><dd>An older striped code for capitals and digits. No check character required.</dd>
+    <dt>Code 93</dt><dd>A denser successor to Code 39 with two check characters.</dd>
+    <dt>EAN-13, EAN-8, UPC-A, UPC-E</dt><dd>The retail codes on shop goods, in long and short forms. Digits only, with one weak check digit; the short forms are the easiest to read by accident.</dd>
+    <dt>ITF</dt><dd>Interleaved 2 of 5: a digits-only striped code where pairs of digits are woven into bars and gaps. Common on cartons.</dd>
+    <dt>Codabar</dt><dd>An old digits-and-symbols striped code used by libraries and labs.</dd>
+    <dt>DataBar</dt><dd>A compact retail striped code, once called RSS.</dd>
+    <dt>Data Matrix</dt><dd>A square code with a solid L along two edges. Common on small electronic parts because it stays readable when tiny. Also comes as a rectangle.</dd>
+    <dt>QR, Micro QR, rMQR</dt><dd>The square code with three corner squares, and its small and rectangular variants.</dd>
+    <dt>PDF417</dt><dd>A wide stacked code, as on driving licences and boarding passes.</dd>
+    <dt>Aztec</dt><dd>A square code with a bullseye in the middle and no need for a quiet zone.</dd>
+    <dt>MaxiCode</dt><dd>A hexagon-cell code with a round bullseye, used by parcel carriers.</dd>
+    <dt>Telepen</dt><dd>A striped code squint deliberately does not read.</dd>
+  </dl>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>How squint works</h2>
+  <dl class="terms">
+    <dt>Exact or absent</dt><dd>The rule that a value in the record is exactly what is printed, or is not in the record at all.</dd>
+    <dt>Wrong read, foreign read</dt><dd>A value that was never printed. A foreign read is the particular case where part of one kind of code is read as another kind.</dd>
+    <dt>Miss</dt><dd>A code on the object that is not in the record. Acceptable.</dd>
+    <dt>Frame</dt><dd>One picture from the camera.</dd>
+    <dt>Grey picture</dt><dd>The frame with colour removed: one brightness number per pixel. All reading is done on this.</dd>
+    <dt>Region</dt><dd>A rectangle of the frame that looks busy enough to hold a code, cut out and read on its own.</dd>
+    <dt>Pass, variant</dt><dd>One way of altering the picture before reading it. There are ten. The record calls it <code>variant</code>.</dd>
+    <dt>Binarize</dt><dd>Turn a grey picture into pure black and white, the first thing a reader does.</dd>
+    <dt>Scan line</dt><dd>The single line across a striped code along which it is read.</dd>
+    <dt>Band</dt><dd>Half of a striped code's height, read on its own as a cross-check.</dd>
+    <dt>Paint out</dt><dd>Cover a found code with background brightness so the next search finds a different one.</dd>
+    <dt>Merge</dt><dd>Reduce the many finds of the same code, from different passes and regions, to one.</dd>
+    <dt>Bounding box, bbox</dt><dd>The upright rectangle around a code: left, top, width, height in pixels.</dd>
+    <dt>Outline</dt><dd>The four actual corners of a code, which for a turned code is not an upright rectangle.</dd>
+    <dt>Skew</dt><dd>How far a code is turned from level.</dd>
+    <dt>Polarity</dt><dd>Whether the marks are dark on light (normal) or light on dark (inverted).</dd>
+    <dt>Record</dt><dd>One line of the log: one scan and the codes found in it.</dd>
+    <dt>Stable</dt><dd>In the continuous mode: the same set of codes read in three frames in a row.</dd>
+    <dt>Fixture</dt><dd>A saved real picture kept as a permanent test.</dd>
+    <dt>Expected file</dt><dd>What is really printed on a fixture's object, written down by a person.</dd>
+    <dt>Hit rate</dt><dd>The share of expected codes that were read.</dd>
+    <dt>Rendered</dt><dd>Drawn by software, as opposed to photographed. All tests so far are on rendered codes.</dd>
+    <dt>Optics budget</dt><dd>How many pixels the thinnest bar of the smallest code must cover, and so how close and how sharp the camera must be.</dd>
+  </dl>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>Cameras, software, hardware</h2>
+  <dl class="terms">
+    <dt>UVC</dt><dd>The standard that lets a USB camera work without its own driver. The microscope is a UVC camera.</dd>
+    <dt>MJPEG stream</dt><dd>Live video sent as a run of JPEG pictures, which a browser shows as a moving image with no plugin.</dd>
+    <dt>JSON Lines, JSONL</dt><dd>A text file with one JSON object per line. Easy to add to and to read line by line.</dd>
+    <dt>SHA-256</dt><dd>A fingerprint of a file's bytes. Change one byte and it changes completely.</dd>
+    <dt>UUID</dt><dd>An id long enough to be unique without anyone handing them out. Version 7 starts with the time, so ids sort in order.</dd>
+    <dt>UTC</dt><dd>Clock time with no time zone or daylight saving.</dd>
+    <dt>rxing</dt><dd>The barcode-reading library squint uses: a Rust port of ZXing.</dd>
+    <dt>Rust, crate</dt><dd>The programming language squint is written in, and its word for a library or program.</dd>
+    <dt>CLI</dt><dd>Command-line interface: the <code>squint</code> program you type commands to.</dd>
+    <dt>SSH</dt><dd>Logging in to one computer from another over the network, in a terminal.</dd>
+    <dt>LaunchAgent</dt><dd>A background service on a Mac that runs inside a logged-in user's desktop session, and so is allowed to use the camera.</dd>
+    <dt>LAN</dt><dd>The local network: the devices behind the same router.</dd>
+    <dt>ESP32-S3</dt><dd>A small low-cost processor with Wi-Fi from Espressif. The chip on the camera board.</dd>
+    <dt>XIAO ESP32-S3 Sense</dt><dd>Seeed's thumb-sized board carrying that chip, with a clip-on camera.</dd>
+    <dt>PSRAM</dt><dd>Extra memory attached to the chip: 8 MB on this board, against the gigabytes of a Mac.</dd>
+    <dt>Firmware</dt><dd>The program loaded onto a board like that.</dd>
+    <dt>Phase one, phase two</dt><dd>The Mac with the microscope, and then the camera board.</dd>
+  </dl>
+</div>
+</section>
+</main>
+
+<footer><div class="wrap">squint docs. Sources in docs/src; <code>make site</code> assembles them and <code>squint serve</code> carries them at <code>/docs/</code>. The code is the authority: where a page and the source disagree, the page is wrong.</div></footer>
+</body>
+</html>
