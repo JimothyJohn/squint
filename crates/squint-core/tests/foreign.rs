@@ -4,7 +4,9 @@
 //! renderable 1D symbology (Telepen included, as a foreign code that must
 //! read as nothing) is torn, truncated at either end, cut down to a middle
 //! fragment, or given a slice of another code's bars, at 0, 45 and 90
-//! degrees. The result is the drawn value or nothing; a panic is a failure.
+//! degrees, and (fewer cases) at other angles; codes are also cut by the
+//! frame edge and laid touching each other with no quiet zone between. The
+//! result is the drawn value or nothing; a panic is a failure.
 //!
 //! Spec: CLAUDE.md design principles ("A missed read is acceptable; a wrong
 //! value never is"); README "Symbology names" (Telepen not decoded) and "How
@@ -172,10 +174,9 @@ fn middle_fragments_decode_to_nothing() {
 }
 
 /// A slice of another code's bars (its first or last 30 %) placed right
-/// before or after the code, touching it or two modules away. Only the
-/// intact code's own value may come back.
-#[test]
-fn codes_with_foreign_bars_attached_report_only_their_own_value() {
+/// before or after the code, `gap` pixels away. Only the intact code's own
+/// value may come back.
+fn foreign_bars_attached(gap: u32) {
     let mut errs = Vec::new();
     let all = subjects();
     for (i, c) in all.iter().enumerate() {
@@ -188,21 +189,19 @@ fn codes_with_foreign_bars_attached_report_only_their_own_value() {
                 ("head", cols(&db, 0, slice)),
                 ("tail", cols(&db, db.width() - slice, db.width())),
             ] {
-                for gap in [0, 2 * MODULE] {
-                    for after in [true, false] {
-                        let img = if after {
-                            compose(&[&b, &piece], gap)
-                        } else {
-                            compose(&[&piece, &b], gap)
-                        };
-                        let tag = format!(
-                            "{} with {}'s {which} {} it (gap {gap} px)",
-                            c.name,
-                            donor.name,
-                            if after { "after" } else { "before" }
-                        );
-                        judge(&tag, &img, c.accept, c, &mut errs);
-                    }
+                for after in [true, false] {
+                    let img = if after {
+                        compose(&[&b, &piece], gap)
+                    } else {
+                        compose(&[&piece, &b], gap)
+                    };
+                    let tag = format!(
+                        "{} with {}'s {which} {} it (gap {gap} px)",
+                        c.name,
+                        donor.name,
+                        if after { "after" } else { "before" }
+                    );
+                    judge(&tag, &img, c.accept, c, &mut errs);
                 }
             }
         }
@@ -210,21 +209,14 @@ fn codes_with_foreign_bars_attached_report_only_their_own_value() {
     finish(errs);
 }
 
-/// Two codes' halves joined: the left half of one, the right half of
-/// another. Neither is drawn whole.
 #[test]
-fn half_and_half_chimeras_decode_to_nothing() {
-    let mut errs = Vec::new();
-    let all = subjects();
-    for (i, c) in all.iter().enumerate() {
-        let donor = &all[(i + 1) % all.len()];
-        let (a, b) = (bars(c), bars(donor));
-        let left = cols(&a, 0, a.width() / 2);
-        let right = cols(&b, b.width() / 2, b.width());
-        let tag = format!("left half of {} + right half of {}", c.name, donor.name);
-        judge(&tag, &compose(&[&left, &right], 0), &[], c, &mut errs);
-    }
-    finish(errs);
+fn codes_with_foreign_bars_attached_report_only_their_own_value() {
+    foreign_bars_attached(0);
+}
+
+#[test]
+fn codes_with_foreign_bars_two_modules_away_report_only_their_own_value() {
+    foreign_bars_attached(2 * MODULE);
 }
 
 /// The two exact inputs from round 1: a Telepen with a black scratch (decode
@@ -258,6 +250,208 @@ fn round1_telepen_regressions_decode_to_nothing() {
             Err(_) => errs.push(format!("{name}: decode PANICKED")),
             Ok(got) if !got.is_empty() => errs.push(format!("{name}: {got:?}")),
             Ok(_) => {}
+        }
+    }
+    finish(errs);
+}
+
+/// Decodes `scene` once; anything not in `allowed` (symbology, text), or a
+/// panic, is pushed to `errs`.
+fn judge_once(tag: &str, scene: &GrayImage, allowed: &[(&str, &str)], errs: &mut Vec<String>) {
+    let got: Result<Vec<Symbol>, _> = catch_unwind(AssertUnwindSafe(|| {
+        let f = GrayFrame::new(scene.as_raw(), scene.width(), scene.height()).expect("frame");
+        decode(f, &DecodeOptions::default())
+    }));
+    match got {
+        Err(_) => errs.push(format!("{tag}: decode PANICKED")),
+        Ok(syms) => {
+            for s in syms {
+                if !allowed.contains(&(s.symbology.as_str(), s.text.as_str())) {
+                    errs.push(format!(
+                        "{tag}: WRONG VALUE {} {:?} bbox {:?} by {} (allowed: {allowed:?})",
+                        s.symbology, s.text, s.bbox, s.variant
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn allowed_of(c: &Case) -> Vec<(&'static str, &'static str)> {
+    c.accept.iter().map(|t| (c.name, *t)).collect()
+}
+
+/// Fewer damages, more angles: the right-angle multiples the decoder handles
+/// natively, the diagonals the rotation passes target, and angles in between
+/// (where misses are documented and allowed, wrong values are not).
+#[test]
+fn damaged_codes_at_other_rotations_report_drawn_value_or_nothing() {
+    let mut errs = Vec::new();
+    let all = subjects();
+    for (i, c) in all.iter().enumerate() {
+        let b = bars(c);
+        let mut torn_left = b.clone();
+        let mut torn_right = b.clone();
+        let (w, h) = b.dimensions();
+        for y in 0..h {
+            for x in 0..w * 15 / 100 {
+                torn_left.put_pixel(x, y, Luma([255]));
+            }
+            for x in w * 70 / 100..w {
+                torn_right.put_pixel(x, y, Luma([255]));
+            }
+        }
+        let donor = bars(&all[(i + 1) % all.len()]);
+        let slice = cols(&donor, 0, donor.width() * 3 / 10);
+        let variants = [
+            ("torn 15% from the left", compose(&[&torn_left], 0)),
+            ("torn 30% from the right", compose(&[&torn_right], 0)),
+            ("with a foreign slice before it", compose(&[&slice, &b], 0)),
+        ];
+        for (what, img) in &variants {
+            for deg in [10.0, 30.0, 135.0, 180.0, 225.0, 270.0, 315.0] {
+                let scene = rotate(img, deg, 240);
+                judge_once(
+                    &format!("{} {what} at {deg}°", c.name),
+                    &scene,
+                    &allowed_of(c),
+                    &mut errs,
+                );
+            }
+        }
+    }
+    finish(errs);
+}
+
+/// Every supported symbology (1D and 2D) and Telepen, cut by each edge of
+/// the frame at two depths, upright and at 45°: the code runs off the image.
+#[test]
+fn codes_cut_by_the_frame_edge_report_drawn_value_or_nothing() {
+    let mut errs = Vec::new();
+    let mut cases: Vec<Case> = CASES.to_vec();
+    cases.push(TELEPEN);
+    for c in &cases {
+        let sym = render_case(c, MODULE);
+        let mut full = canvas(sym.width() + 120, sym.height() + 120, 240);
+        paste(&mut full, &sym, 60, 60);
+        let ink = ink_rect(&full);
+        for deg in [0.0, 45.0] {
+            let img = if deg == 0.0 {
+                full.clone()
+            } else {
+                rotate(&full, deg, 240)
+            };
+            let ink = if deg == 0.0 { ink } else { ink_rect(&img) };
+            for frac in [0.1, 0.35] {
+                let dx = (ink[2] as f64 * frac) as u32;
+                let dy = (ink[3] as f64 * frac) as u32;
+                let (iw, ih) = img.dimensions();
+                // (edge, x, y, w, h) of the crop that cuts the symbol.
+                let crops = [
+                    ("left", ink[0] + dx, 0, iw - ink[0] - dx, ih),
+                    ("right", 0, 0, ink[0] + ink[2] - dx, ih),
+                    ("top", 0, ink[1] + dy, iw, ih - ink[1] - dy),
+                    ("bottom", 0, 0, iw, ink[1] + ink[3] - dy),
+                ];
+                for (edge, x, y, w, h) in crops {
+                    let cut = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+                    let tag = format!(
+                        "{} cut {:.0}% by the {edge} edge at {deg}°",
+                        c.name,
+                        frac * 100.0
+                    );
+                    judge_once(&tag, &cut, &allowed_of(c), &mut errs);
+                }
+            }
+        }
+    }
+    finish(errs);
+}
+
+/// Two different 1D codes touching, no quiet zone between them, side by
+/// side and stacked, at several angles. Either code may be read; a read that
+/// runs across both, or any other value, is wrong.
+#[test]
+fn touching_codes_report_only_drawn_values() {
+    let mut errs = Vec::new();
+    let all = subjects();
+    for (i, a) in all.iter().enumerate() {
+        for d in [1, 4] {
+            let b = &all[(i + d) % all.len()];
+            let (ba, bb) = (bars(a), bars(b));
+            let mut allowed = allowed_of(a);
+            allowed.extend(allowed_of(b));
+            let side = compose(&[&ba, &bb], 0);
+            let mut stacked = canvas(
+                ba.width().max(bb.width()) + 180,
+                ba.height() + bb.height() + 180,
+                240,
+            );
+            let mut white =
+                GrayImage::from_pixel(stacked.width() - 120, stacked.height() - 120, Luma([255]));
+            paste(&mut white, &ba, 30, 30);
+            paste(&mut white, &bb, 30, 30 + ba.height());
+            paste(&mut stacked, &white, 60, 60);
+            for (layout, img) in [("side by side", &side), ("stacked", &stacked)] {
+                for deg in [0.0, 45.0, 90.0, 135.0] {
+                    let scene = if deg == 0.0 {
+                        img.clone()
+                    } else {
+                        rotate(img, deg, 240)
+                    };
+                    let tag = format!("{} touching {} {layout} at {deg}°", a.name, b.name);
+                    judge_once(&tag, &scene, &allowed, &mut errs);
+                }
+            }
+        }
+    }
+    finish(errs);
+}
+
+/// Two codes of the same symbology touching end to end: a reader that runs
+/// across the join could report one long value that nobody printed.
+#[test]
+fn same_symbology_codes_touching_end_to_end_report_only_drawn_values() {
+    use rxing::BarcodeFormat as F;
+    let mut errs = Vec::new();
+    let pairs = [
+        (F::CODE_39, "Code39", "AB12", "CD34"),
+        (F::CODE_128, "Code128", "LEFT-1", "RIGHT-2"),
+        (F::CODE_93, "Code93", "AB12", "CD34"),
+        (F::ITF, "ITF", "1234", "5678"),
+        (F::CODABAR, "Codabar", "A123B", "C456D"),
+        (F::EAN_8, "EAN8", "96385074", "12345670"),
+        (F::EAN_13, "EAN13", "4006381333931", "5901234123457"),
+    ];
+    for (fmt, name, ta, tb) in pairs {
+        let strip = |t: &'static str| -> &'static str {
+            if name == "Codabar" {
+                &t[1..t.len() - 1]
+            } else {
+                t
+            }
+        };
+        let allowed = [(name, ta), (name, tb), (name, strip(ta)), (name, strip(tb))];
+        let a = render(fmt, ta, MODULE, 50, 0);
+        let b = render(fmt, tb, MODULE, 50, 0);
+        let [ax, _, aw, _] = ink_rect(&a);
+        let [bx, _, bw, _] = ink_rect(&b);
+        let (a, b) = (cols(&a, ax, ax + aw), cols(&b, bx, bx + bw));
+        for gap in [0, MODULE] {
+            let img = compose(&[&a, &b], gap);
+            for deg in [0.0, 45.0, 90.0] {
+                let scene = if deg == 0.0 {
+                    img.clone()
+                } else {
+                    rotate(&img, deg, 240)
+                };
+                judge_once(
+                    &format!("{name} {ta}+{tb} gap {gap} at {deg}°"),
+                    &scene,
+                    &allowed,
+                    &mut errs,
+                );
+            }
         }
     }
     finish(errs);

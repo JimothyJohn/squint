@@ -13,6 +13,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use image::GrayImage;
@@ -87,11 +88,19 @@ impl Drop for TempDir {
 }
 
 pub fn squint(args: &[&str], cwd: &Path) -> Output {
-    Command::new(BIN)
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .expect("run squint")
+    // Spawned under the socket lock (see `NET`), waited for outside it.
+    let child = {
+        let _guard = net_lock();
+        Command::new(BIN)
+            .args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run squint")
+    };
+    child.wait_with_output().expect("wait for squint")
 }
 
 pub fn describe(o: &Output) -> String {
@@ -317,13 +326,42 @@ fn is_rfc3339_utc(s: &str) -> bool {
         && frac_ok
 }
 
-/// A port nothing was listening on a moment ago (bound and released).
+/// Serialises creating sockets with spawning children, within this test
+/// process.
+///
+/// On macOS, std creates a socket and marks it close-on-exec in a second
+/// step. A child spawned by another test thread between the two inherits the
+/// socket. When that socket is `free_port`'s probe listener, it is then bound
+/// to 127.0.0.1:P and listening inside an unrelated `squint serve`, where
+/// nothing accepts on it. The real server for P binds 0.0.0.0:P beside it,
+/// connections to 127.0.0.1:P prefer the more specific phantom, sit in its
+/// queue, and are reset when its holder is killed (seen: `serve` tests
+/// failing with ConnectionReset about once in 20 runs).
+static NET: Mutex<()> = Mutex::new(());
+
+fn net_lock() -> MutexGuard<'static, ()> {
+    NET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A port nothing was using a moment ago (bound and released).
+///
+/// Probed on 0.0.0.0, the address `squint serve` binds. A 127.0.0.1 probe
+/// can return a port that a long-lived connection holds on a LAN address
+/// (seen: sockets in CLOSE_WAIT on 10.0.0.10 from another program); that
+/// port is free on loopback but not on the wildcard, and the server then
+/// fails with "Address already in use".
 pub fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
+    let _guard = net_lock();
+    TcpListener::bind("0.0.0.0:0")
         .expect("bind")
         .local_addr()
         .expect("addr")
         .port()
+}
+
+fn connect(port: u16, timeout: Duration) -> std::io::Result<TcpStream> {
+    let _guard = net_lock();
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), timeout)
 }
 
 /// A running `squint serve`; killed (by pid) and reaped on drop.
@@ -337,27 +375,41 @@ impl Server {
     pub fn start(args: &[&str], cwd: &Path, port: u16) -> Self {
         let err = cwd.join("serve.stderr");
         let out = cwd.join("serve.stdout");
-        let child = Command::new(BIN)
-            .arg("serve")
-            .args(["--port", &port.to_string()])
-            .args(args)
-            .current_dir(cwd)
-            .stdin(Stdio::null())
-            .stdout(fs::File::create(&out).expect("stdout file"))
-            .stderr(fs::File::create(&err).expect("stderr file"))
-            .spawn()
-            .expect("spawn squint serve");
+        let (stdout, stderr) = (
+            fs::File::create(&out).expect("stdout file"),
+            fs::File::create(&err).expect("stderr file"),
+        );
+        let child = {
+            let _guard = net_lock();
+            Command::new(BIN)
+                .arg("serve")
+                .args(["--port", &port.to_string()])
+                .args(args)
+                .current_dir(cwd)
+                .stdin(Stdio::null())
+                .stdout(stdout)
+                .stderr(stderr)
+                .spawn()
+                .expect("spawn squint serve")
+        };
         let mut s = Server {
             child,
             port,
             log: err,
         };
+        // Ready means: our child printed its start line (it does so only once
+        // it holds the port; on a bind error it exits instead), it is still
+        // running, and the port accepts. A connect alone could reach a
+        // different process.
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Ok(Some(status)) = s.child.try_wait() {
                 panic!("serve exited early ({status}): {}", s.stderr());
             }
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            let started = fs::read_to_string(&out)
+                .map(|o| o.contains("squint serve:"))
+                .unwrap_or(false);
+            if started && connect(port, Duration::from_secs(1)).is_ok() {
                 break;
             }
             assert!(
@@ -419,8 +471,7 @@ impl Response {
 
 /// One request, raw path sent as given (no normalisation), `Connection: close`.
 pub fn http(port: u16, method: &str, path: &str, body: &[u8]) -> Response {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).expect("connect");
+    let mut s = connect(port, Duration::from_secs(10)).expect("connect");
     s.set_read_timeout(Some(Duration::from_secs(60)))
         .expect("timeout");
     let req = format!(
@@ -436,7 +487,7 @@ pub fn http(port: u16, method: &str, path: &str, body: &[u8]) -> Response {
 
 /// Reads at most `limit` bytes of a response that may never end (a stream).
 pub fn http_prefix(port: u16, path: &str, limit: usize) -> Vec<u8> {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let mut s = connect(port, Duration::from_secs(10)).expect("connect");
     s.set_read_timeout(Some(Duration::from_secs(30)))
         .expect("timeout");
     let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
