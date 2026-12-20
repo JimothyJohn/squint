@@ -474,3 +474,19 @@ pub fn gs1_check(digits: &str) -> char {
         .sum();
     char::from(b'0' + ((10 - sum % 10) % 10) as u8)
 }
+
+/// `modules` for a Code128 forced to code set B: character `i` of `text`
+/// occupies modules `11 * (i + 1)..11 * (i + 2)`.
+pub fn modules_code128_set_b(text: &str) -> Vec<bool> {
+    let hints = rxing::EncodeHints {
+        ForceCodeSet: Some("B".to_string()),
+        ..Default::default()
+    };
+    let m = MultiFormatWriter
+        .encode_with_hints(text, &BarcodeFormat::CODE_128, 1, 1, &hints)
+        .unwrap_or_else(|e| panic!("encode Code128 set B {text:?}: {e:?}"));
+    let row: Vec<bool> = (0..m.width()).map(|x| m.get(x, 0)).collect();
+    let first = row.iter().position(|&d| d).expect("a 1D code has bars");
+    let last = row.iter().rposition(|&d| d).expect("a 1D code has bars");
+    row[first..=last].to_vec()
+}
