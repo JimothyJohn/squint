@@ -14,7 +14,7 @@ use rxing::{
 
 use crate::ean;
 use crate::geom::{quad_centre, quad_contains, Affine, Pt, Rect};
-use crate::locate::linear_extent;
+use crate::locate::{linear_extent, Rules};
 use crate::preprocess::Variant;
 use crate::regions::propose;
 use crate::{DecodeOptions, GrayFrame, Mode, Symbol};
@@ -60,6 +60,13 @@ const FORMATS: [(BarcodeFormat, &str, bool); 18] = [
 /// 1D symbologies with no mandatory check character: both verification bands
 /// must agree before one of these is reported.
 const UNCHECKED: [&str; 3] = ["Code39", "ITF", "Codabar"];
+
+/// Symbologies whose own checksum is strong enough to refuse a piece of
+/// another code: Code 128 (modulo 103 over every character, between a start
+/// and a stop pattern) and Code 93 (two check characters). Only these are
+/// read under the lenient rules and from the `deskew` pass; see
+/// [`Rules`].
+const SELF_CHECKING: [&str; 2] = ["Code128", "Code93"];
 
 fn describe(format: &BarcodeFormat) -> Option<(&'static str, bool)> {
     FORMATS
@@ -201,16 +208,27 @@ fn find_all(
                 break;
             }
             let (p0, p1) = (points[0], points[points.len() - 1]);
-            match linear_extent(&pristine, p0, p1) {
+            let self_checking = SELF_CHECKING.contains(&name);
+            let rules = if self_checking {
+                Rules::Lenient
+            } else {
+                Rules::Strict
+            };
+            match linear_extent(&pristine, p0, p1, rules) {
                 Some(extent) => {
                     // Bars that run off the edge of a region crop are only
                     // part of the symbol's height; the region that holds it
                     // whole reports it. At the edge of the frame itself there
                     // is no more to see, so that read stands.
-                    let ok = !(is_crop && extent.clipped)
+                    // A turned-level image shows the weakly checked
+                    // symbologies in poses they were never readable in, and
+                    // every new pose is a new way to misread a piece of
+                    // something else: those are not taken from this pass.
+                    let ok = (self_checking || variant != Variant::Deskew)
+                        && !(is_crop && extent.clipped)
                         && bars_match(name, result.getText(), extent.bars)
                         && (!ean::covers(name)
-                            || ean::printed_as(&extent.strip, name, result.getText()))
+                            || ean::printed_as(&extent.strip, extent.cols, name, result.getText()))
                         && confirm(&extent.strip, &result, name);
                     (extent.quad, extent.paint, ok)
                 }

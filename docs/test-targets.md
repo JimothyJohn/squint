@@ -40,6 +40,9 @@ and with zxing-cpp as an independent reader):
   the top of the bars and the serial over the bottom, running past both ends;
   the quiet zones are now required over the clean band between the print, if
   that band is at least a third of the bars' height and holds the scan line.
+  Both relaxations apply to Code128 and Code93 only (README, step 4): tried
+  on every symbology, they let pieces of codes read as Codabar, ITF and EAN-8
+  values.
 
 Whole-frame decode of this frame: about 460 ms (release, Mac Studio, all
 passes in parallel).
@@ -47,6 +50,28 @@ passes in parallel).
 Method for the pixel numbers: open the full-resolution frame, measure the
 symbol's bounding box, and for the narrowest element count pixels across the
 thinnest bar (1D) or divide the symbol's side by its module count (2D).
+
+## Known wrong reads
+
+"Exact or absent" does not fully hold for the symbologies with a weak check or
+none. A review on 2026-12-20 rendered about 24,000 damaged scenes with random
+payloads and found these on `dev` as it stood before the tilted-label change
+(they are not caused by it, and it does not fix them):
+
+| Scene (level unless said) | Reported |
+|---|---|
+| Code128 `712333` cut after module 57 of 68 (stop pattern lost), alone on white | Codabar `-5` |
+| ITF `1440045799` with 12 and 9 white modules inserted at modules 64 and 97, 4 px a module | ITF `144004` |
+| EAN-13 `622637748837` with modules 51 to 59 whited out, 3 px a module | UPC-E `12263776` |
+| Codabar `D1725379:21647.D` with modules 71 to 80 and 163 to 172 whited out, 2 px a module | Codabar `172537:21647.` |
+| Two Code39, ITF or Codabar codes of one length joined along a diagonal seam | a mixture, about 6 times in 2,000 random pairs |
+
+What they share: the decoder accepts the fragment as a whole symbol, the
+fragment reads the same on every line, and nothing in the symbology says a
+piece is missing. The quiet-zone search also grows across gaps inside a
+damaged code and never checks them. Until that is closed, a consumer that
+needs certainty should ignore Code39, ITF, Codabar, UPC-E and short Codabar
+reads, or take Code128, Code93 and 2D symbologies only.
 
 ## Synthetic scenes (development only)
 

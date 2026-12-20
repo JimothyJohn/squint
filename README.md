@@ -126,27 +126,40 @@ damaged input.
    `sharpen`, `threshold`, `invert`, `rot45`, `rot135`, `deskew`. `deskew`
    measures the region's own tilt from the directions of its edges and turns
    it level: the decoder follows a 1D code only a few degrees off the axes,
-   and labels sit at any angle. The `raw` pass also
+   and labels sit at any angle. Of 1D codes only Code128 and Code93 are taken
+   from it (see step 4). The `raw` pass also
    runs on the whole frame as a net under the proposals. A recorded scan runs
    every pass (in parallel on the host); the live overlay runs `raw` and
    `contrast` and the rest only if those find nothing.
 3. **One symbol at a time.** Within a pass, each symbol found is painted out
    and the search repeats.
 4. **Exact or absent.** A 1D read is located from the image (the decoder's own
-   points are not reliable), measured along the code's own axis, and resampled
-   upright. It needs a quiet zone of six narrow elements at both ends, over
-   the height of the bars; where print covers part of that height, over the
-   clean rows through the scan line, if they are at least a third of it. The
-   upright strip is cut into bands and each is decoded again: a band that
-   reads something else rejects the read. Symbologies with a check character
-   get two bands and one must agree; Code39, ITF and Codabar have none and
-   must agree in four. For those three and the EAN/UPC family the number of
-   bars between the quiet zones must be the number the text needs, and an
-   EAN/UPC read is also proof-read: its digits say how wide every bar and
-   space is, and the bars must match to a third of a module. That is what
-   stops a piece of one code being read as another. A 2D read must
-   decode again from its own patch. Two different reads of one place are both
-   dropped, except that a 2D read beats a 1D one.
+   points are not reliable) and resampled upright. The upright strip is cut
+   into bands and each is decoded again: a band that reads something else
+   rejects the read. How much else is asked depends on what the symbology can
+   vouch for itself:
+   - **Code128 and Code93** carry strong checksums; a piece of another code
+     does not pass for one. They need a quiet zone of six narrow elements,
+     are measured along the code's own axis at any tilt, and where print
+     covers part of the bars' height the quiet zones are needed only over the
+     clean rows through the scan line, if those are at least a third of it.
+     One of two bands must agree. This is what reads a label with print set
+     tight round its barcode.
+   - **Everything else** is held to the older, stricter rules: a quiet zone of
+     six median runs over the whole height of the bars, measured on the
+     decoder's own line, and nothing from the `deskew` pass. Code39, ITF and
+     Codabar have no check character and must agree in four bands (two when
+     the strip is under 12 rows) and have the bar count their text needs. The
+     EAN/UPC family must have its bar count and is proof-read: its digits say
+     how wide every bar and space is, and the bars must match to a third of a
+     module.
+
+   For those weakly checked symbologies the rule is an aim, not a guarantee:
+   a torn or spliced code can still read as a shorter or mixed value. The
+   known cases are listed in `docs/test-targets.md`. A consumer that needs
+   certainty should take Code128, Code93 and the 2D symbologies only.
+   A 2D read must decode again from its own patch. Two different reads of one
+   place are both dropped, except that a 2D read beats a 1D one.
 5. **Merge.** Same symbology and text at the same place is one symbol,
    credited to the earliest pass.
 

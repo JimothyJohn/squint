@@ -16,6 +16,23 @@ const MAX_MISMATCH: f32 = 0.22;
 /// Consecutive bad lines tolerated (dirt, glare) before the walk stops.
 const MAX_MISSES: u32 = 2;
 
+/// How a 1D symbol's surroundings are judged. It follows what the decoded
+/// symbology can vouch for by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rules {
+    /// For symbologies with a strong checksum (Code 128, Code 93): a quiet
+    /// zone of six narrow elements, the extent measured along the code's own
+    /// axis, and quiet zones needed only over the clean rows where print
+    /// covers the rest. A piece of something else cannot pass for one of
+    /// these, so labels with print set tight round the code may be read.
+    Lenient,
+    /// For everything else: a quiet zone of six median runs over the whole
+    /// height of the bars, measured on the decoder's own line. A symbology
+    /// with a weak check or none reads a piece of another code as a value,
+    /// and the surroundings are the only evidence against it.
+    Strict,
+}
+
 pub struct Extent {
     /// Corners in image coordinates: start/top, end/top, end/bottom, start/bottom.
     pub quad: [Pt; 4],
@@ -28,6 +45,10 @@ pub struct Extent {
     pub bars: usize,
     /// The bars were still going when the image ended, above or below.
     pub clipped: bool,
+    /// Columns of `strip` that hold the symbol itself, first and last bar
+    /// included, with a couple of samples of slack: what lies outside is
+    /// quiet zone and whatever stands beyond it.
+    pub cols: (usize, usize),
 }
 
 struct Walk {
@@ -55,15 +76,16 @@ const MIN_CLEAR_SHARE: u32 = 3;
 /// far the bars lean, the symbol is measured again along its own axis: that
 /// gives the true height and outline, and a strip whose rows each cross the
 /// whole code.
-pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt) -> Option<Extent> {
-    extent_along(img, p0, p1, 2)
+pub fn linear_extent(img: &GrayImage, p0: Pt, p1: Pt, rules: Rules) -> Option<Extent> {
+    let turns = if rules == Rules::Lenient { 2 } else { 0 };
+    extent_along(img, p0, p1, rules, turns)
 }
 
 /// `turns` is how many more times the line may be turned onto the bars' axis:
 /// the first turn is measured over the short band a slanted line can follow,
 /// the second over the whole height, which settles what the first left.
-fn extent_along(img: &GrayImage, p0: Pt, p1: Pt, turns: u8) -> Option<Extent> {
-    let (p0, p1, quiet) = refine_ends(img, p0, p1)?;
+fn extent_along(img: &GrayImage, p0: Pt, p1: Pt, rules: Rules, turns: u8) -> Option<Extent> {
+    let (p0, p1, quiet) = refine_ends(img, p0, p1, rules)?;
     let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
     let len = (dx * dx + dy * dy).sqrt();
     if len < 8.0 {
@@ -203,6 +225,7 @@ fn extent_along(img: &GrayImage, p0: Pt, p1: Pt, turns: u8) -> Option<Extent> {
                 img,
                 (c.0 - a.0, c.1 - a.1),
                 (c.0 + a.0, c.1 + a.1),
+                rules,
                 turns - 1,
             );
             if turned.is_some() {
@@ -280,6 +303,8 @@ fn extent_along(img: &GrayImage, p0: Pt, p1: Pt, turns: u8) -> Option<Extent> {
     // height: beside a bigger symbol's bars only a sliver stays clean.
     let (first_row, last_row) = if noisy_rows * 10 <= rows {
         (0, rows - 1)
+    } else if rules == Rules::Strict {
+        return None;
     } else {
         let here = ((-up.offset / row_step).round() as u32).min(rows - 1);
         if !clean[here as usize] {
@@ -345,6 +370,7 @@ fn extent_along(img: &GrayImage, p0: Pt, p1: Pt, turns: u8) -> Option<Extent> {
         strip,
         bars,
         clipped: up.clipped || down.clipped,
+        cols: (first, last),
     })
 }
 
@@ -357,7 +383,7 @@ fn extent_along(img: &GrayImage, p0: Pt, p1: Pt, turns: u8) -> Option<Extent> {
 /// apart when it read the row reversed). So: take the whole line across the
 /// image, start from the points' midpoint and grow outward until a quiet zone
 /// on each side.
-fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt, f32)> {
+fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt, rules: Rules) -> Option<(Pt, Pt, f32)> {
     let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
     let len = (dx * dx + dy * dy).sqrt();
     // Coincident points carry no direction; the decoder scans rows.
@@ -424,7 +450,14 @@ fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt, f32)> {
     let (mut first, mut last) = (here, here);
     let mut quiet = 8;
     for _ in 0..6 {
-        quiet = quiet_zone(&runs[first..=last]);
+        quiet = match rules {
+            Rules::Lenient => quiet_zone(&runs[first..=last]),
+            Rules::Strict => {
+                let mut widths: Vec<usize> = runs[first..=last].iter().map(|r| r.2).collect();
+                widths.sort_unstable();
+                (widths[widths.len() / 2] * 6).max(8)
+            }
+        };
         let (was_first, was_last) = (first, last);
         while first > 0 && (runs[first - 1].0 || runs[first - 1].2 < quiet) {
             first -= 1;
@@ -459,8 +492,8 @@ fn refine_ends(img: &GrayImage, p0: Pt, p1: Pt) -> Option<(Pt, Pt, f32)> {
     Some((at(start), at(end), quiet as f32))
 }
 
-/// The light run that counts as a quiet zone for a span of runs: six narrow
-/// elements. The widest element inside any supported 1D symbology is four
+/// The light run that counts as a quiet zone for a span of runs under
+/// [`Rules::Lenient`]: six narrow elements. The widest element inside any supported 1D symbology is four
 /// modules, so six cannot be a space within the code.
 ///
 /// The narrow element is the lower quartile of the run widths, taken for bars

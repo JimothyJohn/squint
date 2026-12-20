@@ -92,12 +92,14 @@ pub fn covers(symbology: &str) -> bool {
     matches!(symbology, "EAN8" | "EAN13" | "UPCA" | "UPCE")
 }
 
-/// Whether the bars in `strip` (the symbol upright, scan direction along x,
-/// quiet zones included) are the ones `text` prints in `symbology`.
+/// Whether the bars in columns `cols` (inclusive) of `strip` (the symbol
+/// upright, scan direction along x) are the ones `text` prints in
+/// `symbology`. Only those columns are read: print beyond the quiet zone is
+/// not the symbol's business.
 ///
 /// Checked on several rows; most of them must hold the right number of
 /// elements, and the row-by-row median of each element is what is compared.
-pub fn printed_as(strip: &GrayImage, symbology: &str, text: &str) -> bool {
+pub fn printed_as(strip: &GrayImage, cols: (usize, usize), symbology: &str, text: &str) -> bool {
     let Some(parts) = layout(symbology, text) else {
         return false;
     };
@@ -109,14 +111,15 @@ pub fn printed_as(strip: &GrayImage, symbology: &str, text: &str) -> bool {
         })
         .sum();
     let (w, h) = strip.dimensions();
-    if h == 0 || w == 0 {
+    let (first, last) = (cols.0 as u32, (cols.1 as u32).min(w.saturating_sub(1)));
+    if h == 0 || w == 0 || first >= last {
         return false;
     }
     const ROWS: u32 = 5;
     let mut rows: Vec<Vec<f32>> = Vec::new();
     for k in 1..=ROWS {
         let y = (h * k / (ROWS + 1)).min(h - 1);
-        let row: Vec<u8> = (0..w).map(|x| strip.get_pixel(x, y).0[0]).collect();
+        let row: Vec<u8> = (first..=last).map(|x| strip.get_pixel(x, y).0[0]).collect();
         if let Some(runs) = element_widths(&row) {
             if runs.len() == elements {
                 rows.push(runs);
