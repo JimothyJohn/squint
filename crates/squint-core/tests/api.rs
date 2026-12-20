@@ -529,6 +529,33 @@ fn fallback_mode_falls_back_when_primary_passes_find_nothing() {
     assert_eq!(texts, [(c.name, c.accept[0])], "{got:?}");
 }
 
+/// A pass result holding only dispute-only detections counts as "found
+/// nothing" (`Mode::Fallback`, `Detection::disputes_only`): in each of these
+/// tilted codes, which `raw` and `contrast` only dispute, fallback reads what
+/// exhaustive reads. They once came back empty in fallback mode alone.
+#[test]
+fn fallback_reads_the_tilted_codes_that_exhaustive_reads() {
+    let fallback = DecodeOptions {
+        mode: Mode::Fallback,
+        ..DecodeOptions::default()
+    };
+    let mut errs = Vec::new();
+    for (name, text, img) in fallback_scenes() {
+        let all = sorted(decode(frame(&img), &DecodeOptions::default()));
+        assert!(
+            all.iter().any(|s| s.symbology == name && s.text == text),
+            "harness: exhaustive reads {name} {text:?}: {all:?}"
+        );
+        let live = sorted(decode(frame(&img), &fallback));
+        if live != all {
+            errs.push(format!(
+                "{name} {text:?}: exhaustive {all:?}, fallback {live:?}"
+            ));
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
 /// Same input, same output.
 #[test]
 fn decode_is_deterministic() {

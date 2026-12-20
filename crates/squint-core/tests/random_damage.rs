@@ -17,7 +17,7 @@ mod common;
 use common::*;
 use image::GrayImage;
 use rxing::BarcodeFormat as F;
-use squint_core::{decode, DecodeOptions, GrayFrame};
+use squint_core::{decode, decode_variant, DecodeOptions, GrayFrame, Mode, Symbol, Variant};
 
 /// One rendered code: what was encoded and the texts an exact read may give.
 #[derive(Clone)]
@@ -394,4 +394,79 @@ fn random_torn_codes_at_small_tilts_b() {
 #[test]
 fn random_torn_codes_at_small_tilts_c() {
     torn_at_small_tilts(30_200, 100);
+}
+
+fn sorted(mut v: Vec<Symbol>) -> Vec<Symbol> {
+    v.sort_by(|a, b| (&a.symbology, &a.text, a.bbox).cmp(&(&b.symbology, &b.text, b.bbox)));
+    v
+}
+
+/// Whole codes with random payloads, alone, at a random small tilt. Whenever
+/// the cheap passes (`Variant::PRIMARY`) return nothing but dispute-only
+/// detections, fallback mode has found nothing and must run the rest: its
+/// result is then exhaustive mode's, symbol for symbol (`Mode::Fallback`;
+/// a dispute-only read is not a hit). Prints how many scenes met that
+/// condition.
+fn fallback_matches_exhaustive(seed0: u64, n: u64) {
+    let fallback = DecodeOptions {
+        mode: Mode::Fallback,
+        ..DecodeOptions::default()
+    };
+    let mut errs = Vec::new();
+    let mut checked = 0;
+    for seed in seed0..seed0 + n {
+        let mut rng = Rng::new(seed);
+        let pick_name = NAMES[rng.range(0, 8) as usize];
+        let c = code(&mut rng, pick_name, None);
+        let module = rng.range(2, 5);
+        let rows = rng.range(30, 51);
+        let deg = tilt(&mut rng, &SMALL_TILTS);
+        let img = turned(
+            on_label(&draw_modules(&c.seq, module, rows * module), 20 * module),
+            deg,
+        );
+        let f = GrayFrame::new(img.as_raw(), img.width(), img.height()).expect("frame");
+        let primary_found_nothing = Variant::PRIMARY.iter().all(|&v| {
+            decode_variant(f, v, &DecodeOptions::default())
+                .iter()
+                .all(|d| d.disputes_only)
+        });
+        if !primary_found_nothing {
+            continue;
+        }
+        checked += 1;
+        let all = sorted(decode(f, &DecodeOptions::default()));
+        let live = sorted(decode(f, &fallback));
+        if live != all {
+            errs.push(format!(
+                "seed {seed}: {} {:?}, {module} px, {rows} tall, {deg}°: exhaustive {all:?}, fallback {live:?}",
+                c.name, c.accept[0]
+            ));
+        }
+    }
+    eprintln!(
+        "fallback vs exhaustive, seeds {seed0}..{}: {checked} scenes where the cheap passes found nothing",
+        seed0 + n
+    );
+    assert!(
+        errs.is_empty(),
+        "{} scene(s):\n{}",
+        errs.len(),
+        errs.join("\n")
+    );
+}
+
+#[test]
+fn random_tilted_codes_fallback_reads_what_exhaustive_reads_a() {
+    fallback_matches_exhaustive(50_000, 100);
+}
+
+#[test]
+fn random_tilted_codes_fallback_reads_what_exhaustive_reads_b() {
+    fallback_matches_exhaustive(50_100, 100);
+}
+
+#[test]
+fn random_tilted_codes_fallback_reads_what_exhaustive_reads_c() {
+    fallback_matches_exhaustive(50_200, 100);
 }

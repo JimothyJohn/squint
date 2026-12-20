@@ -490,3 +490,39 @@ pub fn modules_code128_set_b(text: &str) -> Vec<bool> {
     let last = row.iter().rposition(|&d| d).expect("a 1D code has bars");
     row[first..=last].to_vec()
 }
+
+/// Single tilted codes in which fallback mode once read nothing that
+/// exhaustive mode read (the cheap passes only disputed them):
+/// (symbology, text, scene). Three were red at ab267bc in the seeded sweep of
+/// `random_damage.rs` (seeds 50106, 50209, 50143), rebuilt here as that
+/// sweep draws them; the last is the 2026-12-20 review's scene (ITF
+/// `426722525427`, 35 modules tall, 4 px, 9°) as rendered here, which did not
+/// reproduce the failure but stays as a guard.
+pub fn fallback_scenes() -> Vec<(&'static str, &'static str, GrayImage)> {
+    let one = |format: BarcodeFormat, text: &str, module: u32, rows: u32, deg: f64| {
+        let bars = draw_modules(&modules(format, text), module, rows * module);
+        rotate(&on_label(&bars, 20 * module), deg, 240)
+    };
+    vec![
+        (
+            "ITF",
+            "753231763542",
+            one(BarcodeFormat::ITF, "753231763542", 2, 35, 5.0),
+        ),
+        (
+            "Code128",
+            "plB)unH3N,\"<",
+            one(BarcodeFormat::CODE_128, "plB)unH3N,\"<", 2, 39, -5.0),
+        ),
+        (
+            "Code39",
+            "TD0/8A",
+            one(BarcodeFormat::CODE_39, "TD0/8A", 2, 38, 9.0),
+        ),
+        (
+            "ITF",
+            "426722525427",
+            one(BarcodeFormat::ITF, "426722525427", 4, 35, 9.0),
+        ),
+    ]
+}
