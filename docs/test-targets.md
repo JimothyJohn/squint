@@ -17,14 +17,26 @@ frame rates of the microscope are not recorded yet: they need an open device.
 
 ## Real targets
 
-None captured yet. The first target is the RAM module label under the
-microscope. A frame could not be taken from the session that built this: macOS
-refuses camera access to SSH shells (see the README). Once `squint snap` has
-run from the desktop session, fill in one row per barcode:
+One so far, captured through `squint serve` (`GET /frame.png`) on 2026-12-19,
+3200x1800. The frame is not in `fixtures/`: it shows a serial number.
 
 | Object | Frame | Symbology | Text | Size (px) | Narrowest bar/module (px) | Decoded | Pass |
 |---|---|---|---|---|---|---|---|
-| RAM module label | `fixtures/images/…` | | | | | | |
+| G.Skill desktop RAM module label (F4-3000C15Q-16GVRB), tilted about 9° | not committed | Code128 | the 15-character serial printed after `SN:`, with no prefix | about 1465 wide; about 100 high clear of text | about 7 (1465 px over at most 200 modules) | **No** | none |
+
+Why it is missed (checked 2026-12-19; ground truth from zxing-cpp on a
+deskewed crop, which matches the printed serial):
+
+- **Skew.** `rxing` alone (Code128 only, TryHarder, either binarizer) reads
+  nothing from the frame as captured, and reads the code from the same frame
+  rotated by 9°. No pass covers a tilt between 0° and 45°.
+- **Guards.** On the deskewed frame, and on a tight crop of the bars, `rxing`
+  alone reads it and `squint` still reports nothing. The label prints the model
+  number over the top of the bars, the serial over the bottom, and "Feb" about
+  70 px left of the first bar, so the full-height quiet-zone and two-band
+  checks are the likely cause. Not narrowed down further.
+- Live decode of this frame in `serve` took 2.2 to 4.6 s (`decode_ms` from
+  `/api/live`); `squint file` on the saved frame took 0.42 s.
 
 Method for the pixel numbers: open the full-resolution frame, measure the
 symbol's bounding box, and for the narrowest element count pixels across the
