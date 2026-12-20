@@ -108,7 +108,7 @@
 
   <h3>Two speeds</h3>
   <p><b>A recorded scan runs every pass</b> and merges what they find. On the Mac the ten passes run at the same time, one per processor thread. One pass regularly finds only some of the codes on a label, so stopping at the first pass that finds anything would drop the rest.</p>
-  <p><b>The live boxes take the short path</b>: <code>raw</code> and <code>contrast</code> first, and the other eight only if those two found nothing. That is quick when something reads and slow when nothing does, which is the lag noted on <a href="measured.html#time">Measured</a>.</p>
+  <p><b>The live boxes take the short path</b>: <code>raw</code> and <code>contrast</code> first, and the other eight only if those two found nothing. Each of those two stages runs its passes at the same time. It is quick when something reads and slower when nothing does; the times are on <a href="measured.html#time">Measured</a>.</p>
 </div>
 </section>
 

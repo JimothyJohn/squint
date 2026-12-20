@@ -53,7 +53,7 @@
     <div><b>18</b><span>kinds of barcode it asks for; 13 are covered by tests</span></div>
     <div><b>10</b><span>ways it looks at each picture before giving up</span></div>
     <div><b>0</b><span>wrong values across 119 tests, all on rendered codes</span></div>
-    <div><b>0 of 20</b><span>real objects read so far: the number that matters, and it has not started</span></div>
+    <div><b>0 of 20</b><span>real objects read so far. The first one tried, a RAM module label, did not read.</span></div>
   </div>
 </div>
 </section>
@@ -94,17 +94,17 @@
 <section id="status">
 <div class="wrap">
   <h2>Where things stand</h2>
-  <p class="intro">As of Dec 19, 2026. The word in front of each line says how far to trust it. Nothing here has been proven on a real barcode yet.</p>
+  <p class="intro">As of Dec 19, 2026. The word in front of each line says how far to trust it. No real barcode has been read yet.</p>
   <div class="scroll"><table class="status">
     <thead><tr><th>State</th><th>What</th><th>Where</th></tr></thead>
     <tbody>
       <tr><td><span class="st ok">DECIDED</span></td><td>Barcodes only: no reading of printed text, no meaning attached to values. A value is exact or absent. The reading code stays free of camera, file, network and operating-system code. The small board waits until the Mac version passes.</td><td><a href="exact.html">No wrong reads</a></td></tr>
       <tr><td><span class="st ok">BUILT, TESTED ON RENDERED CODES</span></td><td>The reader: region search, ten passes, the checks, the merge. A rendered label with nine codes reads 9 of 9 upright, at 8°, 45°, 90° and 180°, inverted and at low contrast. Damaged and spliced codes give the drawn value or nothing.</td><td><a href="how.html">How it reads</a>, <a href="measured.html">Measured</a></td></tr>
       <tr><td><span class="st ok">BUILT, DRIVEN BY SCRIPT</span></td><td>The command-line tool and the web page: live view, Scan, the log, saved frames, downloads. Every route was exercised by tests and by hand with a stored image as the feed.</td><td><a href="use.html">Using it</a></td></tr>
-      <tr><td><span class="st ok">CAPTURING</span></td><td>The microscope, through the background service on the Mac Studio: 3200 × 1800 frames. The first frame saved shows a bare work mat, with no barcode under the lens.</td><td><a href="use.html#bench">The bench</a></td></tr>
+      <tr><td><span class="st ok">CAPTURING</span></td><td>The microscope, through the background service on the Mac Studio: 3200 × 1800 frames. The first real target is under the lens: a RAM module label carrying one Code 128.</td><td><a href="use.html#bench">The bench</a></td></tr>
       <tr><td><span class="st">COMPILES</span></td><td>The reading code builds for the ESP32-S3. It has not been linked into firmware, flashed or run.</td><td><a href="embedded.html">The camera board</a></td></tr>
-      <tr><td><span class="st est">KNOWN MISSES</span></td><td>Striped codes turned about 20° (too far for the reader, too far from the 45° pass). Striped codes whose thinnest bar is under about 2 pixels. Striped codes under a 2-pixel blur.</td><td><a href="measured.html#rendered">Measured</a></td></tr>
-      <tr><td><span class="st est">KNOWN SLOW</span></td><td>The boxes drawn over the live view lag when nothing in view decodes: at the microscope's full resolution one round of looking took 1.7 to 5.7 s. A pressed Scan is not affected.</td><td><a href="measured.html#time">Measured</a></td></tr>
+      <tr><td><span class="st est">KNOWN MISSES</span></td><td>Striped codes turned about 20° (too far for the reader, too far from the 45° pass). Striped codes whose thinnest bar is under about 2 pixels. Striped codes under a 2-pixel blur. <b>The first real label</b>: its barcode is tilted about 10° and has print inside its blank margins, and it does not read.</td><td><a href="measured.html#real">Measured</a></td></tr>
+      <tr><td><span class="st est">KNOWN SLOW</span></td><td>The boxes drawn over the live view trail the picture when nothing in view reads: about 0.9 s a round at full resolution on a label full of print, measured while the Mac was busy with other work. A pressed Scan is not affected.</td><td><a href="measured.html#time">Measured</a></td></tr>
       <tr><td><span class="st est">NOT PROVEN</span></td><td>Any read of a real barcode. Scan time with real codes in view. How the web page looks in a browser: its routes were tested, the page itself was not looked at by whoever built it.</td><td><a href="measured.html#acceptance">Acceptance</a></td></tr>
       <tr><td><span class="st">NOT BUILT</span></td><td>Focus, exposure and gain controls on the page. Lighting compensation and perspective correction, both on purpose until a measurement shows the need.</td><td><a href="use.html#page">Using it</a></td></tr>
       <tr><td><span class="st">NOT STARTED</span></td><td>Firmware for the camera board.</td><td><a href="embedded.html">The camera board</a></td></tr>
