@@ -31,7 +31,7 @@ squint scan  [--out scans.jsonl] [--save-images dir/]
 squint file  <image>... [--report]       # decode stored images, no camera
 squint watch [--out scans.jsonl]         # a record whenever a new code set is stable in view
 squint serve [--port 8080] [--watch]     # web UI
-squint parse [scans.jsonl...]            # add data elements (ISO/IEC 15434, GS1, data identifiers); see docs/parse.md
+squint parse [--prefix] [scans.jsonl...]  # add the data elements a symbol declares (ISO/IEC 15434, GS1); see docs/parse.md
 ```
 
 Camera commands take `--device N` (index from `squint devices`) or

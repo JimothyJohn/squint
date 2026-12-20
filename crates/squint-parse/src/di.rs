@@ -96,7 +96,12 @@ pub fn parse_single(text: &str) -> Option<Parsed> {
     Some(Parsed {
         syntax: Syntax::DataIdentifier,
         basis: Basis::Prefix,
-        elements: vec![element(text)?],
+        elements: vec![Element {
+            scheme: Scheme::Di,
+            id: id.to_string(),
+            value: value.to_string(),
+            title: None,
+        }],
         rest: String::new(),
     })
 }

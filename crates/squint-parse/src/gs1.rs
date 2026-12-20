@@ -8,12 +8,21 @@
 
 use crate::{Basis, Element, Parsed, Scheme, Syntax, GS};
 
-/// AIM symbology identifiers that mark GS1 data: GS1-128, GS1 DataMatrix,
-/// GS1 QR Code, GS1 DataBar, GS1 DotCode.
-const IDENTIFIERS: &[&str] = &["]C1", "]d2", "]Q3", "]e0", "]J1"];
+/// AIM symbology identifiers that mark GS1 data, and the symbologies (by
+/// `squint-core` name) each can come from: GS1-128, GS1 DataMatrix, GS1 QR
+/// Code, GS1 DataBar. On any other symbology the same characters are data.
+const IDENTIFIERS: &[(&str, &[&str])] = &[
+    ("]C1", &["Code128"]),
+    ("]d2", &["DataMatrix"]),
+    ("]Q3", &["QR"]),
+    ("]e0", &["DataBar", "DataBarExpanded"]),
+];
 
-pub fn strip_symbology_identifier(text: &str) -> Option<&str> {
-    IDENTIFIERS.iter().find_map(|id| text.strip_prefix(id))
+pub fn strip_symbology_identifier<'a>(symbology: &str, text: &'a str) -> Option<&'a str> {
+    IDENTIFIERS
+        .iter()
+        .filter(|(_, from)| from.contains(&symbology))
+        .find_map(|(id, _)| text.strip_prefix(id))
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +38,19 @@ struct Ai {
     title: &'static str,
     len: Len,
     numeric: bool,
+}
+
+/// GS1 mod-10 check digit over a numeric key (SSCC, GTIN): from the right,
+/// digits weigh 3, 1, 3, … and the sum, check digit included, is a multiple
+/// of ten.
+fn check_digit_ok(key: &str) -> bool {
+    let sum: u32 = key
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 1 { 3 } else { 1 })
+        .sum();
+    sum.is_multiple_of(10)
 }
 
 const fn ai(id: &'static str, title: &'static str, len: Len, numeric: bool) -> Ai {
@@ -99,8 +121,9 @@ pub fn application_identifier_title(id: &str) -> Option<&'static str> {
     TABLE.iter().find(|a| a.id == id).map(|a| a.title)
 }
 
-/// GS1 data is the printable subset of ISO/IEC 646 (GS1 General
-/// Specifications, character set 82); numeric AIs take digits only.
+/// Numeric AIs take digits only. Other data is held to printable ASCII with
+/// no space: wider than GS1's character set 82, which also leaves out a few
+/// punctuation marks.
 fn valid(value: &str, numeric: bool) -> bool {
     if numeric {
         value.bytes().all(|b| b.is_ascii_digit())
@@ -136,6 +159,9 @@ pub fn parse(mut text: &str, basis: Basis) -> Option<Parsed> {
             }
         };
         if !valid(value, def.numeric) {
+            return None;
+        }
+        if matches!(def.id, "00" | "01" | "02") && !check_digit_ok(value) {
             return None;
         }
         elements.push(Element {

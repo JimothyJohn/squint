@@ -8,12 +8,19 @@
 //! * **ISO/IEC 15434** message envelopes (`[)>` RS, then formats), with format
 //!   `06` (ASC MH10 data identifiers) and format `05` (GS1 application
 //!   identifiers) split into elements. Other formats are kept whole.
-//! * **GS1 element strings**, when the read says it is GS1 data: an AIM
-//!   symbology identifier (`]C1`, `]d2`, `]Q3`, `]e0`, `]J1`) at the start.
-//! * **A single ASC MH10 data identifier** in front of the data of a linear
-//!   or DataMatrix code (`1P` + part number, `S` + serial). Nothing in such a code says it
-//!   uses data identifiers, so this is reported with [`Basis::Prefix`]: a
-//!   reading the consumer may accept or refuse, never a declared fact.
+//! * **GS1 element strings**, when the read says it is GS1 data: the AIM
+//!   symbology identifier of its own symbology (`]C1` on Code 128, `]d2` on
+//!   DataMatrix, `]Q3` on QR, `]e0` on DataBar) at the start.
+//!
+//! Those two are what [`parse`] reads: the data declares its own syntax.
+//!
+//! [`parse_prefix`] is a separate, opt-in guess: **a single ASC MH10 data
+//! identifier** in front of the data of a linear or DataMatrix code (`1P` +
+//! part number, `S` + serial). Nothing in such a code says it uses data
+//! identifiers, and plain part numbers start the same way (`P00930-B21`,
+//! `KSM32RD4/32MEI`), so it is wrong often. It is reported with
+//! [`Basis::Prefix`] and without titles, and only for a caller that knows the
+//! labels in front of it are written that way.
 //!
 //! The rule is the core's: **exact or absent**. Text that does not follow a
 //! syntax to the letter gives `None`, and an element this crate cannot bound
@@ -81,6 +88,7 @@ pub struct Element {
     /// The data that followed it, untouched.
     pub value: String,
     /// The identifier's title in its standard, where this crate lists it.
+    /// Never set on a [`Basis::Prefix`] reading: a guess carries no title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }
@@ -98,23 +106,32 @@ pub struct Parsed {
     pub rest: String,
 }
 
-/// Parses the text of one decoded symbol. `symbology` is the name
-/// `squint-core` reports (`Code128`, `DataMatrix`, …); it only decides whether
-/// the single-data-identifier reading is tried: Code 128, Code 39, Code 93 and
-/// DataMatrix, the symbologies component labels use for one bare field.
+/// Parses the text of one decoded symbol where the text declares its own
+/// syntax: an ISO/IEC 15434 message, or a GS1 element string behind the
+/// symbology identifier that belongs to `symbology` (the name `squint-core`
+/// reports: `Code128`, `DataMatrix`, …).
 ///
-/// Returns `None` when the text follows none of the syntaxes.
+/// Returns `None` when the text declares neither.
 pub fn parse(symbology: &str, text: &str) -> Option<Parsed> {
     if let Some(body) = text.strip_prefix(iso15434::HEADER) {
         return iso15434::parse(body);
     }
-    if let Some(body) = gs1::strip_symbology_identifier(text) {
-        return gs1::parse(body, Basis::Declared);
+    let body = gs1::strip_symbology_identifier(symbology, text)?;
+    gs1::parse(body, Basis::Declared)
+}
+
+/// The guess: the whole text of a Code 128, Code 39, Code 93 or DataMatrix
+/// symbol read as one listed data identifier and its data. See the crate
+/// documentation for why this is not part of [`parse`]. Text that [`parse`]
+/// accepts is never guessed at.
+pub fn parse_prefix(symbology: &str, text: &str) -> Option<Parsed> {
+    if !carries_single_field(symbology)
+        || text.starts_with(iso15434::HEADER)
+        || text.starts_with(']')
+    {
+        return None;
     }
-    if carries_single_field(symbology) {
-        return di::parse_single(text);
-    }
-    None
+    di::parse_single(text)
 }
 
 fn carries_single_field(symbology: &str) -> bool {

@@ -8,11 +8,16 @@ means for a given label is the consumer's business.
 ```
 squint parse scans.jsonl          # records to stdout, logs untouched
 squint file label.png | squint parse
+squint parse --prefix scans.jsonl # also guess at a leading data identifier (below)
 ```
 
 Each symbol whose text parses gains a `data` key. A symbol whose text follows
-no syntax is passed through with no `data` key. Every other field of the record
-passes through as it was.
+no syntax is passed through with no `data` key (one it arrived with is
+removed). Every other field of the record passes through with the value it
+had; the order of keys in a record is not kept.
+
+The library has the same split: `squint_parse::parse` for text that declares
+its syntax, `squint_parse::parse_prefix` for the guess.
 
 ```json
 {"symbology": "DataMatrix", "text": "[)>\u001e06\u001d1PABC-123\u001dS0042\u001e\u0004", "bbox": [0,0,1,1], "variant": "raw",
@@ -24,10 +29,10 @@ passes through as it was.
 | Field | Values |
 |---|---|
 | `syntax` | `iso15434`, `gs1`, `data_identifier` |
-| `basis` | `declared`: the data says what it is (a 15434 header, a GS1 symbology identifier). `prefix`: the text only starts like a data identifier |
+| `basis` | `declared`: the data says what it is (a 15434 header, a GS1 symbology identifier). `prefix`: the text only starts like a data identifier; only with `--prefix` |
 | `elements[].scheme` | `di` (ASC MH10 data identifier), `ai` (GS1 application identifier), `format` (a whole 15434 format that is not split; `id` is its two-digit number) |
 | `elements[].id`, `.value` | The identifier and its data, exactly as they appeared. Nothing is trimmed, cased or repaired |
-| `elements[].title` | The identifier's meaning in its standard, where listed. Absent otherwise |
+| `elements[].title` | The identifier's meaning in its standard, where listed. Absent otherwise, and always absent on a `prefix` reading |
 | `rest` | Text after the last element that could be bounded. Absent when everything was consumed |
 
 ## What is recognised
@@ -46,9 +51,12 @@ anything after EOT is not.
 - Any other format: one `format` element holding everything after the
   two-digit number, a leading GS included.
 
-**GS1 element string.** Only when the text starts with an AIM symbology
-identifier for GS1 data: `]C1`, `]d2`, `]Q3`, `]e0`, `]J1`. A string of digits
-is never taken for GS1 on its looks. Application identifiers are read from a
+**GS1 element string.** Only when the text starts with the AIM symbology
+identifier for GS1 data that belongs to the symbol's own symbology: `]C1` on
+Code128, `]d2` on DataMatrix, `]Q3` on QR, `]e0` on DataBar or
+DataBarExpanded. On any other symbology those characters are data. A string of
+digits is never taken for GS1 on its looks. An SSCC or GTIN (00, 01, 02) whose
+check digit is wrong fails the whole parse. Application identifiers are read from a
 table (00, 01, 02, 10, 11, 13, 15, 17, 20, 21, 240, 241, 250, 30, 37, 400,
 422). Data of predefined length runs into the next identifier; all other data
 ends at GS or the end of the text. Data that is too long, too short, or not
@@ -58,13 +66,16 @@ the table stops the parse: the elements so far are returned and everything from
 that point on is in `rest` (inside a 15434 message, to the end of the message,
 trailer included). If that happens before any element, there is no parse.
 
-**One data identifier in front of the data** of a Code 128, Code 39, Code 93 or
-DataMatrix symbol, e.g. `1PABC-123`. Tried only for the listed identifiers (P,
+**One data identifier in front of the data** (`--prefix` only) of a Code 128,
+Code 39, Code 93 or DataMatrix symbol, e.g. `1PABC-123`. Tried only on text
+that declares no syntax, and only for the listed identifiers (P,
 1P, 2P, 20P, 30P, S, 1S, 3S, 11S, T, 1T, D, 9D, 10D, 12D, 14D, 16D, Q, V, 1V,
 4L, K, 1K) with at least one character of data after them, all of it ASCII
 0x20 to 0x7E. Nothing in such a symbol says it
-uses data identifiers, and a bare part number can start the same way, so the
-result is `basis: prefix`: a reading to accept or refuse, not a fact.
+uses data identifiers, and bare part numbers start the same way: `P00930-B21`
+would read as identifier `P`, `KSM32RD4/32MEI` as an order number `K`. So it is
+off unless asked for, the result is `basis: prefix`, and it carries no titles:
+a reading to accept or refuse, not a fact.
 
 ## Limits
 
