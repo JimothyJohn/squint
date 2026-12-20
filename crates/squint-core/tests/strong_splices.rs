@@ -406,59 +406,143 @@ fn m_on_every_clean_row(
 fn crafted_diagonal(name: &str, seed0: u64, n: u64) {
     let mut t = Tally::default();
     for seed in seed0..seed0 + n {
-        let mut rng = Rng::new(seed);
-        let pair = if name == "Code128" {
-            craft128(&mut rng)
-        } else {
-            craft93(&mut rng)
-        };
-        let len = pair.seq_a.len().max(pair.seq_b.len()) as f64;
-        let zm = (pair.zone.0 + pair.zone.1) as f64 / 2.0;
-        let ends = [2.0, zm, len - 2.0];
-        let (i, j) = loop {
-            let (i, j) = (rng.range(0, 3) as usize, rng.range(0, 3) as usize);
-            if i != j {
-                break (i, j);
-            }
-        };
-        let module = rng.range(2, 4);
-        let rows = rng.range(30, 51) * module;
-        let print = rng.range(0, 2) == 0;
-        let deg = ANGLES[rng.range(0, ANGLES.len() as u32) as usize];
-        let bars = seam_bars(&pair.seq_a, &pair.seq_b, ends[i], ends[j], module, rows);
-        let level = scene(&bars, module, print, 0.0, seed);
-        let m_alone = m_on_every_clean_row(&pair, ends[i], ends[j], module, &bars, &level);
-        let img = if deg == 0.0 {
-            level
-        } else {
-            rotate(&level, deg, 240)
-        };
-        let mut allowed = vec![pair.a.as_str(), pair.b.as_str()];
-        if m_alone {
-            allowed.push(pair.m.as_str());
+        let c = crafted_scene(name, seed);
+        let mut allowed = vec![c.pair.a.as_str(), c.pair.b.as_str()];
+        // A mixture the clean rows print alone is what the label shows; a
+        // listed pre-existing one is pinned by its own test below.
+        if c.m_alone || known_mixture(seed).is_some() {
+            allowed.push(c.pair.m.as_str());
         }
-        let tag = format!(
-            "seed {seed}: {name} A {:?} / B {:?} (mixture {:?}{}), seam {:.0}->{:.0} of {len} modules, zone {:?}, {module} px, {} rows{}, {deg}°",
-            pair.a,
-            pair.b,
-            pair.m,
-            if m_alone {
-                ", printed on every clean row: allowed"
-            } else {
-                ""
-            },
-            ends[i],
-            ends[j],
-            pair.zone,
-            rows / module,
-            if print { ", print tight round the bars" } else { "" }
-        );
-        t.judge(&tag, &img, pair.name, &allowed);
+        t.judge(&c.tag, &c.img, c.pair.name, &allowed);
     }
     t.finish(&format!(
         "{name} crafted diagonal splices, seeds {seed0}..{}",
         seed0 + n
     ));
+}
+
+/// One crafted diagonal-splice scene, as rendered for `seed`.
+struct Crafted {
+    pair: Pair,
+    img: GrayImage,
+    m_alone: bool,
+    tag: String,
+}
+
+fn crafted_scene(name: &str, seed: u64) -> Crafted {
+    let mut rng = Rng::new(seed);
+    let pair = if name == "Code128" {
+        craft128(&mut rng)
+    } else {
+        craft93(&mut rng)
+    };
+    let len = pair.seq_a.len().max(pair.seq_b.len()) as f64;
+    let zm = (pair.zone.0 + pair.zone.1) as f64 / 2.0;
+    let ends = [2.0, zm, len - 2.0];
+    let (i, j) = loop {
+        let (i, j) = (rng.range(0, 3) as usize, rng.range(0, 3) as usize);
+        if i != j {
+            break (i, j);
+        }
+    };
+    let module = rng.range(2, 4);
+    let rows = rng.range(30, 51) * module;
+    let print = rng.range(0, 2) == 0;
+    let deg = ANGLES[rng.range(0, ANGLES.len() as u32) as usize];
+    let bars = seam_bars(&pair.seq_a, &pair.seq_b, ends[i], ends[j], module, rows);
+    let level = scene(&bars, module, print, 0.0, seed);
+    let m_alone = m_on_every_clean_row(&pair, ends[i], ends[j], module, &bars, &level);
+    let img = if deg == 0.0 {
+        level
+    } else {
+        rotate(&level, deg, 240)
+    };
+    let tag = format!(
+        "seed {seed}: {name} A {:?} / B {:?} (mixture {:?}{}), seam {:.0}->{:.0} of {len} modules, zone {:?}, {module} px, {} rows{}, {deg}°",
+        pair.a,
+        pair.b,
+        pair.m,
+        if m_alone {
+            ", printed on every clean row: allowed"
+        } else {
+            ""
+        },
+        ends[i],
+        ends[j],
+        pair.zone,
+        rows / module,
+        if print { ", print tight round the bars" } else { "" }
+    );
+    Crafted {
+        pair,
+        img,
+        m_alone,
+        tag,
+    }
+}
+
+/// KNOWN DEFECT, present on `dev` (ddd8801) and not fixed by the
+/// tilted-label change: these crafted splices read as their mixture, on
+/// `dev`'s own terms (no print, level to ±15°, passes other than `deskew`),
+/// so the contract "nothing wrong that `dev` does not also report" lets them
+/// through. docs/test-targets.md "Known wrong reads". Holding every
+/// Code128/Code93 read to the row-by-row proof-read clears them but loses
+/// codes with print over the bars (scenes.rs), so it is not in.
+///
+/// (seed, the mixture it reads). The sweep above allows exactly that value
+/// for exactly these seeds, so a new seed or any other value still fails.
+/// When a fix makes one stop, `known_dev_mixtures_are_exactly_these` fails:
+/// delete its entry, which tightens the sweep.
+const KNOWN_DEV_MIXTURES: [(u64, &str); 7] = [
+    (40033, "SG<(!]PXNS"),
+    (40041, "U`ET>3(#P!"),
+    (40056, "sb\\WJfK0i+B:"),
+    (40062, "a^j2=tSOC"),
+    (41018, ".G7I0AC1"),
+    (41035, "V0ZE74+/18P"),
+    (41064, "WW.YJ8G39"),
+];
+
+fn known_mixture(seed: u64) -> Option<&'static str> {
+    KNOWN_DEV_MIXTURES
+        .iter()
+        .find(|(s, _)| *s == seed)
+        .map(|(_, m)| *m)
+}
+
+/// The listed pre-existing mixtures, each still read exactly as recorded,
+/// and nothing else wrong in those scenes. Fails when one is fixed, so the
+/// list (and with it the sweep) gets tightened.
+#[test]
+fn known_dev_mixtures_are_exactly_these() {
+    let mut errs = Vec::new();
+    for (seed, mixture) in KNOWN_DEV_MIXTURES {
+        let name = if seed < 41_000 { "Code128" } else { "Code93" };
+        let c = crafted_scene(name, seed);
+        assert_eq!(
+            c.pair.m, mixture,
+            "harness: seed {seed} crafts a different mixture"
+        );
+        let f = GrayFrame::new(c.img.as_raw(), c.img.width(), c.img.height()).expect("frame");
+        let got = decode(f, &DecodeOptions::default());
+        if !got.iter().any(|s| s.symbology == name && s.text == mixture) {
+            errs.push(format!(
+                "{}: no longer reads the known mixture (read {got:?}). Fixed: delete seed {seed} from KNOWN_DEV_MIXTURES to tighten the sweep, and its row in docs/test-targets.md \"Known wrong reads\"",
+                c.tag
+            ));
+        }
+        for s in &got {
+            let ok = s.symbology == name
+                && [c.pair.a.as_str(), c.pair.b.as_str(), mixture].contains(&s.text.as_str());
+            if !ok {
+                errs.push(format!(
+                    "{}: WRONG VALUE {} {:?} by {}",
+                    c.tag, s.symbology, s.text, s.variant
+                ));
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
 }
 
 #[test]
