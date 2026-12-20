@@ -102,6 +102,8 @@ pub fn run(hub: Hub, port: u16, log: PathBuf, images: PathBuf, watch: bool) -> R
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("binding {addr}"))?;
+        // With --port 0 the OS picks the port: report the one actually bound.
+        let port = listener.local_addr().map_or(port, |a| a.port());
         let host = lan_ip().unwrap_or_else(record::station_id);
         println!("squint serve: http://{host}:{port}/  (LAN-only, no auth)");
         println!("source: {}", app.hub.description);
