@@ -5,8 +5,9 @@ DEVICE ?= 0
 ESP_PORT ?= /dev/cu.usbmodem83201
 ESP_TOOLS ?= scratch/tools
 OUT ?= scratch/esp/frame.jpg
+ESP_VIEW_PORT ?= 8091
 
-.PHONY: help build lint test report esp-check esp-flash esp-frame site site-check serve agent-start agent-stop agent-status agent-logs
+.PHONY: help build lint test report esp-check esp-flash esp-frame esp-view site site-check serve agent-start agent-stop agent-status agent-logs
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -34,6 +35,9 @@ esp-flash: ## Build and flash the XIAO ESP32-S3 capture firmware (needs ldproxy,
 esp-frame: ## Pull one JPEG from the board over USB serial into OUT (default scratch/esp/frame.jpg)
 	@mkdir -p $(dir $(OUT))
 	./scripts/esp-frame.py $(ESP_PORT) $(OUT)
+
+esp-view: ## Serve the board's camera on the LAN from its USB serial frames (ESP_VIEW_PORT=8091; Ctrl-C stops)
+	./scripts/esp-view.py $(ESP_PORT) $(ESP_VIEW_PORT)
 
 site: ## Assemble docs/*.html from docs/src (the pages squint serve carries at /docs/)
 	./scripts/site.sh

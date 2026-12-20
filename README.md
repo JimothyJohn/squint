@@ -95,7 +95,14 @@ downloads ESP-IDF v5.5.7 and its toolchain into `firmware/xiao-s3/.embuild/`.
 ```
 make esp-flash                       # build + flash; ESP_PORT=/dev/cu.usbmodem83201 by default
 make esp-frame OUT=scratch/esp/f.jpg # one JPEG over USB serial (works over SSH)
+make esp-view                        # a page of the newest frame at http://<this-mac>:8091/ (Ctrl-C stops)
 ```
+
+`make esp-view` keeps the serial port open and serves the newest frame on the
+LAN (`/`, `/frame.jpg`, `/status`), for watching the camera from a laptop
+while it is moved. Only one program can hold the serial port: stop the view
+before `make esp-frame` or `make esp-flash`. Like the web UI it has no auth
+and is for the local network only.
 
 Without Wi-Fi credentials the board streams a frame about every half second
 over USB serial and `scripts/esp-frame.py` (stdlib only) saves one. Opening the
