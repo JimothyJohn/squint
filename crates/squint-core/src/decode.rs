@@ -13,10 +13,12 @@ use rxing::{
 };
 
 use crate::code128;
+use crate::code93;
 use crate::ean;
 use crate::geom::{quad_centre, quad_contains, Affine, Pt, Rect};
 use crate::locate::{linear_extent, Extent, Rules};
 use crate::preprocess::Variant;
+use crate::proof;
 use crate::regions::propose;
 use crate::{DecodeOptions, GrayFrame, Mode, Symbol};
 
@@ -423,19 +425,23 @@ fn confirm_quarters(strip: &GrayImage, result: &RXingResult, name: &str) -> bool
 }
 
 /// What a Code 128 or Code 93 read must pass when it was taken under the
-/// lenient rules: the bars are the ones its characters print, in every
-/// quarter of the strip (Code 128), and every quarter decodes to the same
-/// text.
+/// lenient rules: the bars are the ones its characters print (see
+/// [`proof`]), and every quarter of the strip decodes to the same text.
 ///
 /// One agreeing half is enough for the decoder's scan line and its
 /// neighbours, and that is all a mixture of two symbols needs: the lines
 /// just above and below the one that crossed the seam cross it in nearly the
-/// same place. The quarters further out do not.
+/// same place. Even four agreeing quarters do not settle it, since a band
+/// agrees when any one of its rows reads; the proof-read looks at every row.
 fn hardened(extent: &Extent, result: &RXingResult, name: &str) -> bool {
+    let printed = match name {
+        "Code128" => code128::layout(result.getRawBytes()),
+        "Code93" => code93::layout(result.getText()),
+        _ => None,
+    };
     // Quarters need a few rows each to be worth decoding.
     extent.strip.height() >= 12
-        && (name != "Code128"
-            || code128::printed_as(&extent.strip, extent.cols, result.getRawBytes()))
+        && printed.is_some_and(|p| proof::printed_as(&extent.strip, extent.cols, &p))
         && bands_agreeing(&extent.strip, result, 4) == Some(4)
 }
 
