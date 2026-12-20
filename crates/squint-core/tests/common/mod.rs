@@ -122,6 +122,13 @@ pub const CASES: &[Case] = &[
     },
 ];
 
+/// Tilts between level and the 45° rotation pass, both ways: where a label
+/// that is not quite square under the camera sits (the first real target was
+/// at about -9°).
+pub const SMALL_TILTS: [f64; 14] = [
+    5.0, 9.0, 12.0, 15.0, 20.0, 25.0, 30.0, -5.0, -9.0, -12.0, -15.0, -20.0, -25.0, -30.0,
+];
+
 /// Telepen: rendered as a foreign code that must decode to nothing (README:
 /// "Telepen is deliberately not decoded"). `accept` is empty.
 pub const TELEPEN: Case = Case {
@@ -157,6 +164,28 @@ pub fn render(
     let m = MultiFormatWriter
         .encode(text, &format, 1, 1)
         .unwrap_or_else(|e| panic!("encode {format:?} {text:?}: {e:?}"));
+    draw_matrix(&m, module, bar_modules, quiet)
+}
+
+/// A Code128 forced to code set B, one symbol per character, the way many
+/// label printers encode it: `n` characters take `11 * (n + 3) + 2` modules.
+pub fn render_code128_set_b(text: &str, module: u32, bar_modules: u32, quiet: u32) -> GrayImage {
+    let hints = rxing::EncodeHints {
+        ForceCodeSet: Some("B".to_string()),
+        ..Default::default()
+    };
+    let m = MultiFormatWriter
+        .encode_with_hints(text, &BarcodeFormat::CODE_128, 1, 1, &hints)
+        .unwrap_or_else(|e| panic!("encode Code128 set B {text:?}: {e:?}"));
+    draw_matrix(&m, module, bar_modules, quiet)
+}
+
+fn draw_matrix(
+    m: &rxing::common::BitMatrix,
+    module: u32,
+    bar_modules: u32,
+    quiet: u32,
+) -> GrayImage {
     let (mw, mh) = (m.width(), m.height());
     let one_d = mh == 1;
     let rows = if one_d { bar_modules } else { mh };
@@ -298,6 +327,83 @@ impl Rng {
     }
 }
 
+/// The bars of `img` alone: its columns cropped to the ink, full height.
+pub fn crop_to_bars(img: &GrayImage) -> GrayImage {
+    let [x, y, w, h] = ink_rect(img);
+    image::imageops::crop_imm(img, x, y, w, h).to_image()
+}
+
+/// Fills `[x, y, w, h]` with `grey`, clipped to the image.
+pub fn fill(img: &mut GrayImage, r: [u32; 4], grey: u8) {
+    let [x, y, w, h] = r;
+    for yy in y..(y + h).min(img.height()) {
+        for xx in x..(x + w).min(img.width()) {
+            img.put_pixel(xx, yy, Luma([grey]));
+        }
+    }
+}
+
+/// Prints `src` onto `dst` with its top-left corner at `(x, y)`: each pixel
+/// keeps the darker of the two (ink over ink stays ink, as on a label printed
+/// in two passes). Parts outside `dst` are dropped.
+pub fn overprint(dst: &mut GrayImage, src: &GrayImage, x: i64, y: i64) {
+    for (sx, sy, p) in src.enumerate_pixels() {
+        let (dx, dy) = (x + sx as i64, y + sy as i64);
+        if dx < 0 || dy < 0 || dx >= dst.width() as i64 || dy >= dst.height() as i64 {
+            continue;
+        }
+        let d = dst.get_pixel_mut(dx as u32, dy as u32);
+        d.0[0] = d.0[0].min(p.0[0]);
+    }
+}
+
+/// A line of `n` glyphs that look like printed text: seven-segment strokes,
+/// `height` pixels tall, chosen by a seeded generator, now and then a word
+/// space. White ground, cropped to the ink. Their vertical strokes are about
+/// as wide as a bar a few modules wide, which is what makes text beside or over
+/// a 1D code a hazard. Deterministic.
+pub fn text_line(n: u32, height: u32, seed: u64) -> GrayImage {
+    let mut rng = Rng::new(seed);
+    let gw = (height * 55 / 100).max(3);
+    let t = (height / 8).max(2);
+    let advance = gw + (height / 4).max(1);
+    let h = height;
+    let mut img = GrayImage::from_pixel(n * advance + 2, h + 2, Luma([255]));
+    for i in 0..n {
+        let x = 1 + i * advance;
+        if i > 0 && i + 1 < n && rng.range(0, 7) == 0 {
+            continue; // a space
+        }
+        let mut mask = rng.range(0, 128);
+        if mask.count_ones() < 2 {
+            mask |= 0b000_0110; // "1"
+        }
+        if i == 0 {
+            mask |= 0b011_0000; // left strokes, so the ink starts at the glyph
+        }
+        if i + 1 == n {
+            mask |= 0b000_0110; // right strokes, so the ink ends at the glyph
+        }
+        // Segments a b c d e f g: top, top-right, bottom-right, bottom,
+        // bottom-left, top-left, middle.
+        let segs = [
+            [x, 1, gw, t],
+            [x + gw - t, 1, t, h / 2],
+            [x + gw - t, 1 + h / 2, t, h - h / 2],
+            [x, 1 + h - t, gw, t],
+            [x, 1 + h / 2, t, h - h / 2],
+            [x, 1, t, h / 2],
+            [x, 1 + h / 2 - t / 2, gw, t],
+        ];
+        for (b, r) in segs.iter().enumerate() {
+            if mask & (1 << (6 - b)) != 0 {
+                fill(&mut img, *r, 25);
+            }
+        }
+    }
+    crop_to_bars(&img)
+}
+
 /// Does `outer` (`[x, y, w, h]`) contain `inner`, allowing `slack` pixels on
 /// every side?
 pub fn contains(outer: [u32; 4], inner: [u32; 4], slack: u32) -> bool {
@@ -321,5 +427,102 @@ pub fn grow(r: [u32; 4], by: u32) -> [u32; 4] {
         r[1].saturating_sub(by),
         r[2] + 2 * by,
         r[3] + 2 * by,
+    ]
+}
+
+/// The modules of a 1D code from its first bar to its last, `true` dark, as
+/// the encoder draws them (no quiet zone).
+pub fn modules(format: BarcodeFormat, text: &str) -> Vec<bool> {
+    let m = MultiFormatWriter
+        .encode(text, &format, 1, 1)
+        .unwrap_or_else(|e| panic!("encode {format:?} {text:?}: {e:?}"));
+    let row: Vec<bool> = (0..m.width()).map(|x| m.get(x, 0)).collect();
+    let first = row.iter().position(|&d| d).expect("a 1D code has bars");
+    let last = row.iter().rposition(|&d| d).expect("a 1D code has bars");
+    row[first..=last].to_vec()
+}
+
+/// `seq` drawn at `module` px a module, `height` px high, white ground, no
+/// quiet zone.
+pub fn draw_modules(seq: &[bool], module: u32, height: u32) -> GrayImage {
+    GrayImage::from_fn(seq.len() as u32 * module, height, |x, _| {
+        Luma([if seq[(x / module) as usize] { 0 } else { 255 }])
+    })
+}
+
+/// `img` on white with `quiet` px of quiet zone all round, on a light
+/// canvas with a 60 px border.
+pub fn on_label(img: &GrayImage, quiet: u32) -> GrayImage {
+    let mut white = GrayImage::from_pixel(
+        img.width() + 2 * quiet,
+        img.height() + 2 * quiet,
+        Luma([255]),
+    );
+    paste(&mut white, img, quiet, quiet);
+    let mut out = canvas(white.width() + 120, white.height() + 120, 240);
+    paste(&mut out, &white, 60, 60);
+    out
+}
+
+/// The GS1 mod-10 check digit for `digits` (the data digits, without it).
+pub fn gs1_check(digits: &str) -> char {
+    let sum: u32 = digits
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(i, b)| (b - b'0') as u32 * if i % 2 == 0 { 3 } else { 1 })
+        .sum();
+    char::from(b'0' + ((10 - sum % 10) % 10) as u8)
+}
+
+/// `modules` for a Code128 forced to code set B: character `i` of `text`
+/// occupies modules `11 * (i + 1)..11 * (i + 2)`.
+pub fn modules_code128_set_b(text: &str) -> Vec<bool> {
+    let hints = rxing::EncodeHints {
+        ForceCodeSet: Some("B".to_string()),
+        ..Default::default()
+    };
+    let m = MultiFormatWriter
+        .encode_with_hints(text, &BarcodeFormat::CODE_128, 1, 1, &hints)
+        .unwrap_or_else(|e| panic!("encode Code128 set B {text:?}: {e:?}"));
+    let row: Vec<bool> = (0..m.width()).map(|x| m.get(x, 0)).collect();
+    let first = row.iter().position(|&d| d).expect("a 1D code has bars");
+    let last = row.iter().rposition(|&d| d).expect("a 1D code has bars");
+    row[first..=last].to_vec()
+}
+
+/// Single tilted codes in which fallback mode once read nothing that
+/// exhaustive mode read (the cheap passes only disputed them):
+/// (symbology, text, scene). Three were red at ab267bc in the seeded sweep of
+/// `random_damage.rs` (seeds 50106, 50209, 50143), rebuilt here as that
+/// sweep draws them; the last is the 2026-12-20 review's scene (ITF
+/// `426722525427`, 35 modules tall, 4 px, 9°) as rendered here, which did not
+/// reproduce the failure but stays as a guard.
+pub fn fallback_scenes() -> Vec<(&'static str, &'static str, GrayImage)> {
+    let one = |format: BarcodeFormat, text: &str, module: u32, rows: u32, deg: f64| {
+        let bars = draw_modules(&modules(format, text), module, rows * module);
+        rotate(&on_label(&bars, 20 * module), deg, 240)
+    };
+    vec![
+        (
+            "ITF",
+            "753231763542",
+            one(BarcodeFormat::ITF, "753231763542", 2, 35, 5.0),
+        ),
+        (
+            "Code128",
+            "plB)unH3N,\"<",
+            one(BarcodeFormat::CODE_128, "plB)unH3N,\"<", 2, 39, -5.0),
+        ),
+        (
+            "Code39",
+            "TD0/8A",
+            one(BarcodeFormat::CODE_39, "TD0/8A", 2, 38, 9.0),
+        ),
+        (
+            "ITF",
+            "426722525427",
+            one(BarcodeFormat::ITF, "426722525427", 4, 35, 9.0),
+        ),
     ]
 }

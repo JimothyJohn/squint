@@ -7,6 +7,12 @@
 //! * the same text at a different place is a second symbol.
 //!
 //! "Same place": either outline holds the other's centre (`Detection` docs).
+//!
+//! A detection with `disputes_only` set (a read that failed only a stricter
+//! check) is never reported, but still disputes its place: different text
+//! at the same place drops both; the same symbology and text from a pass
+//! that is not dispute-only is reported, under the first read's outline and
+//! pass.
 
 mod common;
 
@@ -41,6 +47,15 @@ fn det(symbology: &str, text: &str, variant: &str, quad: Quad) -> Detection {
             variant: variant.into(),
         },
         quad,
+        disputes_only: false,
+    }
+}
+
+/// `det` with `disputes_only` set.
+fn dispute(symbology: &str, text: &str, variant: &str, quad: Quad) -> Detection {
+    Detection {
+        disputes_only: true,
+        ..det(symbology, text, variant, quad)
     }
 }
 
@@ -275,5 +290,173 @@ fn random_reads_follow_documented_rules() {
             out.iter().all(|s| (s.bbox[0] / 1000) < cells),
             "round {round}: symbol outside every cell: {out:?}"
         );
+    }
+}
+
+// --- Dispute-only reads ---
+
+#[test]
+fn a_dispute_only_read_alone_reports_nothing() {
+    let r = rect(100.0, 100.0, 300.0, 60.0);
+    let out = merge(vec![vec![dispute("Code128", "A1", "deskew", r)]]);
+    assert!(out.is_empty(), "{out:?}");
+    // Two passes agreeing, both dispute-only: still nothing.
+    let out = merge(vec![
+        vec![dispute("Code128", "A1", "raw", r)],
+        vec![dispute("Code128", "A1", "deskew", r)],
+    ]);
+    assert!(out.is_empty(), "{out:?}");
+}
+
+/// Different text at one place, one of them dispute-only: both are dropped,
+/// whichever pass came first, and whether the texts differ in symbology or
+/// only in text.
+#[test]
+fn a_dispute_only_read_drops_a_different_read_of_its_place_in_either_order() {
+    let r = rect(100.0, 100.0, 300.0, 60.0);
+    let r2 = rect(103.0, 99.0, 298.0, 62.0);
+    for (sa, ta, sb, tb) in [
+        ("Code128", "A1", "Code128", "B2"),
+        ("Code128", "A1", "Codabar", "-5"),
+        ("Code93", "X9", "Code39", "X9"),
+    ] {
+        for dispute_first in [true, false] {
+            let d = dispute(sb, tb, "deskew", r2);
+            let clean = det(sa, ta, "raw", r);
+            let passes = if dispute_first {
+                vec![vec![d], vec![clean]]
+            } else {
+                vec![vec![clean], vec![d]]
+            };
+            let out = merge(passes);
+            assert!(
+                out.is_empty(),
+                "{sa} {ta} vs dispute-only {sb} {tb} (dispute-only first: {dispute_first}): {out:?}"
+            );
+        }
+    }
+}
+
+/// The same read from a pass that is not dispute-only: reported once, under
+/// the first read's outline and pass (the dispute-only one when it came
+/// first).
+#[test]
+fn a_dispute_only_read_agreeing_with_a_clean_read_reports_it_once_under_the_first() {
+    let first = rect(100.0, 100.0, 300.0, 60.0);
+    let second = rect(104.0, 98.0, 296.0, 64.0);
+    for dispute_first in [true, false] {
+        let (a, b) = if dispute_first {
+            (
+                dispute("Code128", "A1", "raw", first),
+                det("Code128", "A1", "deskew", second),
+            )
+        } else {
+            (
+                det("Code128", "A1", "raw", first),
+                dispute("Code128", "A1", "deskew", second),
+            )
+        };
+        let want = a.symbol.clone();
+        let out = merge(vec![vec![a], vec![b]]);
+        assert_eq!(
+            out,
+            vec![want],
+            "dispute-only first: {dispute_first}: reported once, under the first read"
+        );
+    }
+}
+
+#[test]
+fn a_dispute_only_read_elsewhere_leaves_a_clean_read_alone() {
+    let clean = det("Code128", "A1", "raw", rect(100.0, 100.0, 300.0, 60.0));
+    let want = clean.symbol.clone();
+    for dispute_first in [true, false] {
+        let d = dispute("Code128", "B2", "deskew", rect(900.0, 600.0, 300.0, 60.0));
+        let passes = if dispute_first {
+            vec![vec![d], vec![clean.clone()]]
+        } else {
+            vec![vec![clean.clone()], vec![d]]
+        };
+        assert_eq!(
+            merge(passes),
+            vec![want.clone()],
+            "dispute-only first: {dispute_first}"
+        );
+    }
+}
+
+/// A place a dispute-only read has rejected stays rejected when later passes
+/// agree with the clean side.
+#[test]
+fn a_place_rejected_by_a_dispute_only_read_stays_rejected() {
+    let r = rect(100.0, 100.0, 300.0, 60.0);
+    let out = merge(vec![
+        vec![det("Code128", "A1", "raw", r)],
+        vec![dispute("Code128", "B2", "deskew", r)],
+        vec![det("Code128", "A1", "down2", r)],
+        vec![det("Code128", "A1", "down3", r)],
+    ]);
+    assert!(out.is_empty(), "{out:?}");
+}
+
+/// Property check of the rules above on random 1D reads with random
+/// dispute-only flags, in well-separated cells. Per cell: one distinct
+/// (symbology, text) with at least one read that is not dispute-only is
+/// reported once, credited to the first read of it in pass order; anything
+/// else (no clean read, or two distinct reads) reports nothing. (1D only: how
+/// a dispute-only read meets the 2D-beats-1D rule is not documented.)
+#[test]
+fn random_reads_with_dispute_only_flags_follow_the_rules() {
+    const PASSES: [&str; 5] = ["raw", "contrast", "down2", "sharpen", "deskew"];
+    const READS: [(&str, &str); 4] = [
+        ("Code128", "c1"),
+        ("Code128", "c2"),
+        ("Code93", "c1"),
+        ("Codabar", "-5"),
+    ];
+    let mut rng = Rng::new(0xD15B);
+    for round in 0..400 {
+        let cells = rng.range(1, 5);
+        let mut passes: Vec<Vec<Detection>> = vec![Vec::new(); PASSES.len()];
+        let mut expected: Vec<Option<Symbol>> = Vec::new();
+        for cell in 0..cells {
+            let x = cell as f32 * 1000.0;
+            // (read index, dispute-only, the detection) in pass order.
+            let mut reads: Vec<(usize, bool, Detection)> = Vec::new();
+            for (p, pass) in PASSES.iter().enumerate() {
+                if rng.range(0, 3) == 0 {
+                    let r = rng.range(0, READS.len() as u32) as usize;
+                    let d_only = rng.range(0, 2) == 0;
+                    let jitter = rng.range(0, 10) as f32;
+                    let q = rect(x + jitter, jitter, 200.0, 200.0);
+                    let d = if d_only {
+                        dispute(READS[r].0, READS[r].1, pass, q)
+                    } else {
+                        det(READS[r].0, READS[r].1, pass, q)
+                    };
+                    passes[p].push(d.clone());
+                    reads.push((r, d_only, d));
+                }
+            }
+            let mut distinct: Vec<usize> = reads.iter().map(|r| r.0).collect();
+            distinct.sort();
+            distinct.dedup();
+            let want = match distinct.as_slice() {
+                [_] if reads.iter().any(|r| !r.1) => Some(reads[0].2.symbol.clone()),
+                _ => None,
+            };
+            expected.push(want);
+        }
+        let out = merge(passes.clone());
+        for (cell, want) in expected.iter().enumerate() {
+            let x0 = cell as u32 * 1000;
+            let got: Vec<Symbol> = out
+                .iter()
+                .filter(|s| s.bbox[0] >= x0 && s.bbox[0] < x0 + 1000)
+                .cloned()
+                .collect();
+            let want: Vec<Symbol> = want.iter().cloned().collect();
+            assert_eq!(got, want, "round {round} cell {cell}\npasses {passes:?}");
+        }
     }
 }

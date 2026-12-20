@@ -110,9 +110,15 @@ pub fn run(images: &[PathBuf], expected_dir: Option<&Path>) -> Result<bool> {
             let ms = t.elapsed().as_millis();
             image_ms += ms;
             by_pass[i].ms += ms;
-            by_pass[i].found += found.len();
+            // What the pass would report alone: reads that only dispute
+            // another pass's read are not results.
+            let alone: Vec<Symbol> = found
+                .iter()
+                .filter(|d| !d.disputes_only)
+                .map(|d| d.symbol.clone())
+                .collect();
+            by_pass[i].found += alone.len();
             if let Some(exp) = &expected {
-                let alone: Vec<Symbol> = found.iter().map(|d| d.symbol.clone()).collect();
                 let (hits, wrong) = score(&alone, &exp.symbols);
                 by_pass[i].hit += hits.len();
                 by_pass[i].wrong += wrong.len();

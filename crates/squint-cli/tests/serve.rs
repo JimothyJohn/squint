@@ -97,6 +97,45 @@ fn live_reports_the_codes_in_view() {
     }
 }
 
+/// The live overlay runs `raw` and `contrast` and the rest only if those
+/// find nothing (README "How decoding works" step 2); a read those passes
+/// only dispute is not a find. Each tilted code a scan reads must show in
+/// `/api/live` too.
+#[test]
+fn live_reads_the_tilted_codes_that_a_scan_reads() {
+    for (i, (name, text, img)) in render::fallback_scenes().into_iter().enumerate() {
+        let dir = TempDir::new(&format!("serve-live-tilted-{i}"));
+        save(&img, &dir.join("feed.png"));
+        let port = free_port();
+        let server = Server::start(
+            &["--image", "feed.png", "--out", "logs/scans.jsonl"],
+            dir.path(),
+            port,
+        );
+        let want = vec![(name.to_string(), text.to_string())];
+        let r = server.post("/api/scan");
+        assert_eq!(
+            r.status,
+            200,
+            "POST /api/scan: {}\n{}",
+            r.text(),
+            server.stderr()
+        );
+        assert_eq!(
+            symbols_of(&r.json()),
+            want,
+            "harness: a scan reads {name} {text:?}"
+        );
+        let live = wait_for(30, &format!("/api/live to report {name} {text:?}"), || {
+            let r = server.get("/api/live");
+            assert_eq!(r.status, 200, "{}", r.text());
+            let v = r.json();
+            (v["symbols"].as_array().is_some_and(|a| !a.is_empty())).then_some(v)
+        });
+        assert_eq!(symbols_of(&live), want, "{live}");
+    }
+}
+
 #[test]
 fn scan_appends_a_record_saves_its_frame_and_serves_it() {
     let s = start("serve-scan");

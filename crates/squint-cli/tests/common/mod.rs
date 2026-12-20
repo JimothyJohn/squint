@@ -44,8 +44,8 @@ pub const SYMBOLOGIES: [&str; 18] = [
     "MaxiCode",
 ];
 
-/// The README's pass names.
-pub const VARIANTS: [&str; 10] = [
+/// The README's pass names ("How decoding works" step 2).
+pub const VARIANTS: [&str; 11] = [
     "raw",
     "contrast",
     "down2",
@@ -56,6 +56,7 @@ pub const VARIANTS: [&str; 10] = [
     "invert",
     "rot45",
     "rot135",
+    "deskew",
 ];
 
 /// A directory under the system temp dir, removed on drop.
