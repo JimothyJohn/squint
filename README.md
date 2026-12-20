@@ -133,12 +133,18 @@ damaged input.
 3. **One symbol at a time.** Within a pass, each symbol found is painted out
    and the search repeats.
 4. **Exact or absent.** A 1D read is located from the image (the decoder's own
-   points are not reliable), resampled upright, cut into two bands, and each
-   band is decoded again; a band that reads something else rejects it, and
-   symbologies with no check character need both bands to agree. For the
-   EAN/UPC family, ITF, Code39 and Codabar the number of bars between the
-   quiet zones must also be the number that symbology needs for that text,
-   which is what stops a damaged code of one kind being read as another. A 2D read must
+   points are not reliable), measured along the code's own axis, and resampled
+   upright. It needs a quiet zone of six narrow elements at both ends, over
+   the height of the bars; where print covers part of that height, over the
+   clean rows through the scan line, if they are at least a third of it. The
+   upright strip is cut into bands and each is decoded again: a band that
+   reads something else rejects the read. Symbologies with a check character
+   get two bands and one must agree; Code39, ITF and Codabar have none and
+   must agree in four. For those three and the EAN/UPC family the number of
+   bars between the quiet zones must be the number the text needs, and an
+   EAN/UPC read is also proof-read: its digits say how wide every bar and
+   space is, and the bars must match to a third of a module. That is what
+   stops a piece of one code being read as another. A 2D read must
    decode again from its own patch. Two different reads of one place are both
    dropped, except that a 2D read beats a 1D one.
 5. **Merge.** Same symbology and text at the same place is one symbol,

@@ -13,6 +13,7 @@
 //!   where it was found. Nothing here interprets the text.
 
 mod decode;
+mod ean;
 mod geom;
 mod locate;
 mod preprocess;

@@ -12,6 +12,7 @@ use rxing::{
     Reader,
 };
 
+use crate::ean;
 use crate::geom::{quad_centre, quad_contains, Affine, Pt, Rect};
 use crate::locate::linear_extent;
 use crate::preprocess::Variant;
@@ -208,6 +209,8 @@ fn find_all(
                     // is no more to see, so that read stands.
                     let ok = !(is_crop && extent.clipped)
                         && bars_match(name, result.getText(), extent.bars)
+                        && (!ean::covers(name)
+                            || ean::printed_as(&extent.strip, name, result.getText()))
                         && confirm(&extent.strip, &result, name);
                     (extent.quad, extent.paint, ok)
                 }
