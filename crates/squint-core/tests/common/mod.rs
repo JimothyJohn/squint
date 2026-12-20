@@ -122,6 +122,13 @@ pub const CASES: &[Case] = &[
     },
 ];
 
+/// Tilts between level and the 45° rotation pass, both ways: where a label
+/// that is not quite square under the camera sits (the first real target was
+/// at about -9°).
+pub const SMALL_TILTS: [f64; 14] = [
+    5.0, 9.0, 12.0, 15.0, 20.0, 25.0, 30.0, -5.0, -9.0, -12.0, -15.0, -20.0, -25.0, -30.0,
+];
+
 /// Telepen: rendered as a foreign code that must decode to nothing (README:
 /// "Telepen is deliberately not decoded"). `accept` is empty.
 pub const TELEPEN: Case = Case {
@@ -157,6 +164,28 @@ pub fn render(
     let m = MultiFormatWriter
         .encode(text, &format, 1, 1)
         .unwrap_or_else(|e| panic!("encode {format:?} {text:?}: {e:?}"));
+    draw_matrix(&m, module, bar_modules, quiet)
+}
+
+/// A Code128 forced to code set B, one symbol per character, the way many
+/// label printers encode it: `n` characters take `11 * (n + 3) + 2` modules.
+pub fn render_code128_set_b(text: &str, module: u32, bar_modules: u32, quiet: u32) -> GrayImage {
+    let hints = rxing::EncodeHints {
+        ForceCodeSet: Some("B".to_string()),
+        ..Default::default()
+    };
+    let m = MultiFormatWriter
+        .encode_with_hints(text, &BarcodeFormat::CODE_128, 1, 1, &hints)
+        .unwrap_or_else(|e| panic!("encode Code128 set B {text:?}: {e:?}"));
+    draw_matrix(&m, module, bar_modules, quiet)
+}
+
+fn draw_matrix(
+    m: &rxing::common::BitMatrix,
+    module: u32,
+    bar_modules: u32,
+    quiet: u32,
+) -> GrayImage {
     let (mw, mh) = (m.width(), m.height());
     let one_d = mh == 1;
     let rows = if one_d { bar_modules } else { mh };
@@ -296,6 +325,83 @@ impl Rng {
     pub fn range(&mut self, lo: u32, hi: u32) -> u32 {
         lo + (self.next_u64() % (hi - lo) as u64) as u32
     }
+}
+
+/// The bars of `img` alone: its columns cropped to the ink, full height.
+pub fn crop_to_bars(img: &GrayImage) -> GrayImage {
+    let [x, y, w, h] = ink_rect(img);
+    image::imageops::crop_imm(img, x, y, w, h).to_image()
+}
+
+/// Fills `[x, y, w, h]` with `grey`, clipped to the image.
+pub fn fill(img: &mut GrayImage, r: [u32; 4], grey: u8) {
+    let [x, y, w, h] = r;
+    for yy in y..(y + h).min(img.height()) {
+        for xx in x..(x + w).min(img.width()) {
+            img.put_pixel(xx, yy, Luma([grey]));
+        }
+    }
+}
+
+/// Prints `src` onto `dst` with its top-left corner at `(x, y)`: each pixel
+/// keeps the darker of the two (ink over ink stays ink, as on a label printed
+/// in two passes). Parts outside `dst` are dropped.
+pub fn overprint(dst: &mut GrayImage, src: &GrayImage, x: i64, y: i64) {
+    for (sx, sy, p) in src.enumerate_pixels() {
+        let (dx, dy) = (x + sx as i64, y + sy as i64);
+        if dx < 0 || dy < 0 || dx >= dst.width() as i64 || dy >= dst.height() as i64 {
+            continue;
+        }
+        let d = dst.get_pixel_mut(dx as u32, dy as u32);
+        d.0[0] = d.0[0].min(p.0[0]);
+    }
+}
+
+/// A line of `n` glyphs that look like printed text: seven-segment strokes,
+/// `height` pixels tall, chosen by a seeded generator, now and then a word
+/// space. White ground, cropped to the ink. Their vertical strokes are about
+/// as wide as a bar a few modules wide, which is what makes text beside or over
+/// a 1D code a hazard. Deterministic.
+pub fn text_line(n: u32, height: u32, seed: u64) -> GrayImage {
+    let mut rng = Rng::new(seed);
+    let gw = (height * 55 / 100).max(3);
+    let t = (height / 8).max(2);
+    let advance = gw + (height / 4).max(1);
+    let h = height;
+    let mut img = GrayImage::from_pixel(n * advance + 2, h + 2, Luma([255]));
+    for i in 0..n {
+        let x = 1 + i * advance;
+        if i > 0 && i + 1 < n && rng.range(0, 7) == 0 {
+            continue; // a space
+        }
+        let mut mask = rng.range(0, 128);
+        if mask.count_ones() < 2 {
+            mask |= 0b000_0110; // "1"
+        }
+        if i == 0 {
+            mask |= 0b011_0000; // left strokes, so the ink starts at the glyph
+        }
+        if i + 1 == n {
+            mask |= 0b000_0110; // right strokes, so the ink ends at the glyph
+        }
+        // Segments a b c d e f g: top, top-right, bottom-right, bottom,
+        // bottom-left, top-left, middle.
+        let segs = [
+            [x, 1, gw, t],
+            [x + gw - t, 1, t, h / 2],
+            [x + gw - t, 1 + h / 2, t, h - h / 2],
+            [x, 1 + h - t, gw, t],
+            [x, 1 + h / 2, t, h - h / 2],
+            [x, 1, t, h / 2],
+            [x, 1 + h / 2 - t / 2, gw, t],
+        ];
+        for (b, r) in segs.iter().enumerate() {
+            if mask & (1 << (6 - b)) != 0 {
+                fill(&mut img, *r, 25);
+            }
+        }
+    }
+    crop_to_bars(&img)
 }
 
 /// Does `outer` (`[x, y, w, h]`) contain `inner`, allowing `slack` pixels on

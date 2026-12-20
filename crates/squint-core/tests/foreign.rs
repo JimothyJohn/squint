@@ -456,3 +456,261 @@ fn same_symbology_codes_touching_end_to_end_report_only_drawn_values() {
     }
     finish(errs);
 }
+
+// --- Small tilts and print over the bars ---
+//
+// Reading a label tilted between the rotation passes, with text printed over
+// the bars or close to them, must not open a way for the reads above to come
+// back: at these tilts, and with print over the bars, a damaged or foreign
+// code is still the drawn value or nothing.
+
+/// Decodes `img` at each of `SMALL_TILTS`.
+fn judge_small_tilts(tag: &str, img: &GrayImage, allowed: &[(&str, &str)], errs: &mut Vec<String>) {
+    for deg in SMALL_TILTS {
+        judge_once(
+            &format!("{tag} at {deg}°"),
+            &rotate(img, deg, 240),
+            allowed,
+            errs,
+        );
+    }
+}
+
+/// One damage applied to every subject, judged at every small tilt.
+fn damaged_at_small_tilts(what: &str, damage: impl Fn(&GrayImage) -> GrayImage, whole: bool) {
+    let mut errs = Vec::new();
+    for c in subjects() {
+        let allowed = if whole { allowed_of(&c) } else { Vec::new() };
+        let img = compose(&[&damage(&bars(&c))], 0);
+        judge_small_tilts(&format!("{} {what}", c.name), &img, &allowed, &mut errs);
+    }
+    finish(errs);
+}
+
+fn torn_right(b: &GrayImage, frac: f64) -> GrayImage {
+    let mut t = b.clone();
+    let from = b.width() - (b.width() as f64 * frac) as u32;
+    for y in 0..t.height() {
+        for x in from..t.width() {
+            t.put_pixel(x, y, Luma([255]));
+        }
+    }
+    t
+}
+
+#[test]
+fn torn_codes_at_small_tilts_report_drawn_value_or_nothing() {
+    damaged_at_small_tilts("torn 30% from the right", |b| torn_right(b, 0.3), true);
+}
+
+#[test]
+fn codes_truncated_at_the_end_at_small_tilts_report_drawn_value_or_nothing() {
+    damaged_at_small_tilts(
+        "truncated 5 modules at the end",
+        |b| cols(b, 0, b.width() - 5 * MODULE),
+        true,
+    );
+}
+
+#[test]
+fn codes_truncated_at_the_start_at_small_tilts_report_drawn_value_or_nothing() {
+    damaged_at_small_tilts(
+        "truncated 5 modules at the start",
+        |b| cols(b, 5 * MODULE, b.width()),
+        true,
+    );
+}
+
+/// Nothing is drawn whole, so nothing may be read.
+#[test]
+fn middle_fragments_at_small_tilts_decode_to_nothing() {
+    damaged_at_small_tilts(
+        "middle 20%..80%",
+        |b| cols(b, b.width() / 5, b.width() * 4 / 5),
+        false,
+    );
+}
+
+#[test]
+fn codes_with_foreign_bars_attached_at_small_tilts_report_only_their_own_value() {
+    let mut errs = Vec::new();
+    let all = subjects();
+    for (i, c) in all.iter().enumerate() {
+        let donor = bars(&all[(i + 1) % all.len()]);
+        let head = cols(&donor, 0, donor.width() * 3 / 10);
+        let img = compose(&[&head, &bars(c)], 0);
+        let tag = format!(
+            "{} with {}'s head before it",
+            c.name,
+            all[(i + 1) % all.len()].name
+        );
+        judge_small_tilts(&tag, &img, &allowed_of(c), &mut errs);
+    }
+    finish(errs);
+}
+
+/// Two different 1D codes side by side with no gap, at every small tilt.
+#[test]
+fn touching_codes_at_small_tilts_report_only_drawn_values() {
+    let mut errs = Vec::new();
+    let all = subjects();
+    for (i, a) in all.iter().enumerate() {
+        let b = &all[(i + 1) % all.len()];
+        let mut allowed = allowed_of(a);
+        allowed.extend(allowed_of(b));
+        let img = compose(&[&bars(a), &bars(b)], 0);
+        judge_small_tilts(
+            &format!("{} touching {}", a.name, b.name),
+            &img,
+            &allowed,
+            &mut errs,
+        );
+    }
+    finish(errs);
+}
+
+/// Two codes of one symbology end to end, no gap, at every small tilt: a read
+/// across the join is a value nobody printed.
+#[test]
+fn same_symbology_codes_touching_at_small_tilts_report_only_drawn_values() {
+    use rxing::BarcodeFormat as F;
+    let mut errs = Vec::new();
+    for (fmt, name, ta, tb) in [
+        (F::CODE_39, "Code39", "AB12", "CD34"),
+        (F::CODE_128, "Code128", "LEFT-1", "RIGHT-2"),
+        (F::CODE_93, "Code93", "AB12", "CD34"),
+        (F::ITF, "ITF", "1234", "5678"),
+        (F::CODABAR, "Codabar", "A123B", "C456D"),
+        (F::EAN_8, "EAN8", "96385074", "12345670"),
+        (F::EAN_13, "EAN13", "4006381333931", "5901234123457"),
+    ] {
+        let strip = |t: &'static str| -> &'static str {
+            if name == "Codabar" {
+                &t[1..t.len() - 1]
+            } else {
+                t
+            }
+        };
+        let allowed = [(name, ta), (name, tb), (name, strip(ta)), (name, strip(tb))];
+        let a = crop_to_bars(&render(fmt, ta, MODULE, 50, 0));
+        let b = crop_to_bars(&render(fmt, tb, MODULE, 50, 0));
+        let img = compose(&[&a, &b], 0);
+        judge_small_tilts(
+            &format!("{name} {ta}+{tb} end to end"),
+            &img,
+            &allowed,
+            &mut errs,
+        );
+    }
+    finish(errs);
+}
+
+/// A slice of another code's bars beyond a quiet zone shorter than or equal
+/// to the ten modules a printed word may sit at: level and at ±9°. The intact
+/// code's value or nothing; the slice never reads, and never joins the code.
+#[test]
+fn codes_with_foreign_bars_five_or_ten_modules_away_report_only_their_own_value() {
+    let mut errs = Vec::new();
+    let all = subjects();
+    for (i, c) in all.iter().enumerate() {
+        let b = bars(c);
+        let donor = &all[(i + 1) % all.len()];
+        let db = bars(donor);
+        let slice = (db.width() as f64 * 0.3) as u32;
+        let (head, tail) = (
+            cols(&db, 0, slice),
+            cols(&db, db.width() - slice, db.width()),
+        );
+        for gap in [5, 10] {
+            for (which, img) in [
+                ("head before", compose(&[&head, &b], gap * MODULE)),
+                ("tail after", compose(&[&b, &tail], gap * MODULE)),
+            ] {
+                for deg in [0.0, -9.0, 9.0] {
+                    let scene = if deg == 0.0 {
+                        img.clone()
+                    } else {
+                        rotate(&img, deg, 240)
+                    };
+                    let tag = format!(
+                        "{} with {}'s {which} it, {gap} modules away, at {deg}°",
+                        c.name, donor.name
+                    );
+                    judge_once(&tag, &scene, &allowed_of(c), &mut errs);
+                }
+            }
+        }
+    }
+    finish(errs);
+}
+
+/// `img` (a `compose` scene) with lines of text printed over the top and
+/// bottom 14 modules of its bars, running ten modules past the ends: the
+/// first real target's layout. The middle 22 modules stay clear.
+fn print_over(img: &GrayImage, seed: u64) -> GrayImage {
+    let mut out = img.clone();
+    let [x, y, w, h] = ink_rect(img);
+    let (m, gh) = (MODULE as i64, 16 * MODULE);
+    let (x, y, w, h) = (x as i64, y as i64, w as i64, h as i64);
+    let advance = (gh * 55 / 100 + gh / 4) as i64;
+    let top = text_line(((w * 3 / 4 + 10 * m) / advance) as u32, gh, seed);
+    let bottom = text_line(((w * 3 / 5 + 10 * m) / advance) as u32, gh, seed + 1);
+    overprint(&mut out, &top, x - 10 * m, y - 2 * m);
+    overprint(
+        &mut out,
+        &bottom,
+        x + w + 10 * m - bottom.width() as i64,
+        y + h - 14 * m,
+    );
+    out
+}
+
+/// Damaged and foreign codes with print over their bars, level and at ±9°:
+/// the drawn value or nothing (Telepen and a middle fragment: nothing).
+#[test]
+fn damaged_codes_with_print_over_the_bars_report_drawn_value_or_nothing() {
+    let mut errs = Vec::new();
+    let all = subjects();
+    for (i, c) in all.iter().enumerate() {
+        let b = bars(c);
+        let donor = bars(&all[(i + 1) % all.len()]);
+        let head = cols(&donor, 0, donor.width() * 3 / 10);
+        let variants = [
+            ("intact", compose(&[&b], 0), true),
+            (
+                "torn 30% from the right",
+                compose(&[&torn_right(&b, 0.3)], 0),
+                true,
+            ),
+            (
+                "truncated 5 modules at the end",
+                compose(&[&cols(&b, 0, b.width() - 5 * MODULE)], 0),
+                true,
+            ),
+            (
+                "middle 20%..80%",
+                compose(&[&cols(&b, b.width() / 5, b.width() * 4 / 5)], 0),
+                false,
+            ),
+            (
+                "with a foreign head before it",
+                compose(&[&head, &b], 0),
+                true,
+            ),
+        ];
+        for (k, (what, img, whole)) in variants.iter().enumerate() {
+            let printed = print_over(img, 300 + (i * 10 + k) as u64);
+            let allowed = if *whole { allowed_of(c) } else { Vec::new() };
+            for deg in [0.0, -9.0, 9.0] {
+                let scene = if deg == 0.0 {
+                    printed.clone()
+                } else {
+                    rotate(&printed, deg, 240)
+                };
+                let tag = format!("{} {what}, print over the bars, at {deg}°", c.name);
+                judge_once(&tag, &scene, &allowed, &mut errs);
+            }
+        }
+    }
+    finish(errs);
+}
