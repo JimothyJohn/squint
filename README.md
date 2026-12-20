@@ -123,7 +123,10 @@ damaged input.
    Each is decoded as its own crop. This matters because several of rxing's 2D
    detectors start at the image centre and never find a code off to one side.
 2. **Passes.** Each region goes through `raw`, `contrast`, `down2/3/4`,
-   `sharpen`, `threshold`, `invert`, `rot45`, `rot135`. The `raw` pass also
+   `sharpen`, `threshold`, `invert`, `rot45`, `rot135`, `deskew`. `deskew`
+   measures the region's own tilt from the directions of its edges and turns
+   it level: the decoder follows a 1D code only a few degrees off the axes,
+   and labels sit at any angle. The `raw` pass also
    runs on the whole frame as a net under the proposals. A recorded scan runs
    every pass (in parallel on the host); the live overlay runs `raw` and
    `contrast` and the rest only if those find nothing.

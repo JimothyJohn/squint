@@ -31,12 +31,18 @@ pub enum Variant {
     /// symbol the crop cut through.
     Rot45,
     Rot135,
+    /// Turned level: the image is rotated by its own measured tilt, for codes
+    /// lying a few degrees to some tens of degrees off the axes, which the
+    /// decoder does not follow and no fixed rotation is near. Skipped when
+    /// the image is already level or has no dominant direction. Fill is
+    /// black, as for the fixed rotations.
+    Deskew,
 }
 
 impl Variant {
     /// Every pass, cheapest and most trusted first. Order matters: when two
     /// passes find the same symbol, the earlier one is credited.
-    pub const ALL: [Variant; 10] = [
+    pub const ALL: [Variant; 11] = [
         Variant::Raw,
         Variant::Contrast,
         Variant::Down2,
@@ -47,6 +53,7 @@ impl Variant {
         Variant::Invert,
         Variant::Rot45,
         Variant::Rot135,
+        Variant::Deskew,
     ];
 
     /// The passes that always run in [`crate::Mode::Fallback`].
@@ -64,6 +71,7 @@ impl Variant {
             Variant::Invert => "invert",
             Variant::Rot45 => "rot45",
             Variant::Rot135 => "rot135",
+            Variant::Deskew => "deskew",
         }
     }
 
@@ -97,8 +105,59 @@ impl Variant {
             }
             Variant::Rot45 => Some(rotate_expand(&stretch(src), 45.0, 0)),
             Variant::Rot135 => Some(rotate_expand(&stretch(src), 135.0, 0)),
+            Variant::Deskew => {
+                let tilt = tilt_degrees(src)?;
+                if tilt.abs() < MIN_TILT {
+                    return None;
+                }
+                Some(rotate_expand(&stretch(src), -tilt, 0))
+            }
         }
     }
+}
+
+/// Below this many degrees the decoder copes by itself and `raw` has it.
+const MIN_TILT: f32 = 2.0;
+/// How much of the edge energy must share one direction (mod 90 degrees) for
+/// the tilt to mean anything. Noise and round shapes score near zero.
+const MIN_COHERENCE: f64 = 0.25;
+
+/// The tilt of the image's edges from the axes, in degrees within (-45, 45].
+///
+/// Bars, module grids and lines of print all put their edges along two
+/// perpendicular directions. Each pixel's gradient direction is taken four
+/// times over, which folds those directions onto one, and summed weighted by
+/// its strength; the angle of the sum, divided by four, is the tilt. `None`
+/// when the image is too small or the edges agree on no direction.
+pub(crate) fn tilt_degrees(src: &GrayImage) -> Option<f32> {
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let raw = src.as_raw();
+    // A thousand samples a side is plenty; bigger images are subsampled.
+    let step = (w.max(h) / 1024).max(1);
+    let (mut re, mut im, mut total) = (0f64, 0f64, 0f64);
+    for y in (1..h - 1).step_by(step) {
+        for x in (1..w - 1).step_by(step) {
+            let gx = f64::from(raw[y * w + x + 1]) - f64::from(raw[y * w + x - 1]);
+            let gy = f64::from(raw[(y + 1) * w + x]) - f64::from(raw[(y - 1) * w + x]);
+            let m2 = gx * gx + gy * gy;
+            // Sensor noise and soft shading carry no direction worth a vote.
+            if m2 < 256.0 {
+                continue;
+            }
+            // (gx + i gy)^4 / |g|^2: strength |g|^2, angle four times over.
+            let (a, b) = (gx * gx - gy * gy, 2.0 * gx * gy);
+            re += (a * a - b * b) / m2;
+            im += 2.0 * a * b / m2;
+            total += m2;
+        }
+    }
+    if total == 0.0 || re.hypot(im) / total < MIN_COHERENCE {
+        return None;
+    }
+    Some((im.atan2(re) / 4.0).to_degrees() as f32)
 }
 
 /// Linear stretch between the 1st and 99th percentile.

@@ -18,31 +18,31 @@ resolution the microscope delivers 3200x1800 (YUYV, reported as 30 fps).
 ## Real targets
 
 One so far, 2026-12-19: a RAM module label (part number F4-3000C15Q-16GVRB), one
-3200x1800 frame taken through `squint serve` running as the LaunchAgent. The
-frame is not committed yet; it goes into `fixtures/` with the change that
-makes it decode.
+3200x1800 frame taken through `squint serve` running as the LaunchAgent, kept
+as `fixtures/images/ram-label-2026-12-19.png`.
 
 | Object | Frame | Symbology | Text | Size (px) | Narrowest bar/module (px) | Decoded | Pass |
 |---|---|---|---|---|---|---|---|
-| RAM module label | not committed | Code128 | `1605A5000473338` | about 1470 x 110, tilted about 10 degrees | about 8 (by eye) | no | - |
+| RAM module label | `fixtures/images/ram-label-2026-12-19.png` | Code128 | `1605A5000473338` | about 1470 x 250 (about 100 clear of print), tilted about 9 degrees | about 7 (1465 px over at most 200 modules) | yes | `deskew` |
 
-The text is what squint read from a cleaned copy (levelled, bars cut out, placed
-on white: `raw`, 88 ms) and it matches the serial printed under the bars. As
-captured it decodes to nothing (479 ms), and so does the frame turned level by
-6 to 14 degrees. Two causes are in play: the tilt (a long, low code at 10
-degrees has no level scan line across all its bars, and the nearest rotated
-pass is 45), and print close to both ends of the bars and overlapping their
-tops, which probably fails the quiet-zone checks. Which check refuses it has
-not been established.
+The text matches the serial printed under the bars. It took two changes to
+read it, and each failure was separate (checked with `rxing` called directly
+and with zxing-cpp as an independent reader):
 
-A second look the same day, with `rxing` called directly (Code128 only,
-TryHarder, either binarizer) and zxing-cpp as an independent reader, splits the
-two causes. `rxing` alone reads nothing from the frame as captured, and reads
-the code from the whole frame once it is rotated by 9 degrees: so the tilt
-alone stops the decoder, and no pass covers a tilt between 0 and 45. On that
-rotated frame, and on a tight crop of the bars, `rxing` alone reads it and
-`squint` still reports nothing: so squint's own checks then refuse a correct
-read. The narrowest module is about 7 px (1465 px over at most 200 modules).
+- **The tilt.** `rxing` reads nothing from the frame as captured and reads it
+  once the frame is turned by 9 degrees: a long, low code has no level scan
+  line across all its bars, and the nearest fixed rotation is 45. The `deskew`
+  pass measures the tilt (10.2 degrees here) and turns the region level.
+- **The quiet zone.** Turned level, `rxing` read it and squint refused it. The
+  quiet zone was asked to be six *median* run widths, about 15 modules on a
+  Code 128, and this label has the word "Feb" 10 modules before the first bar.
+  It is now six narrow elements. The label also prints its model number over
+  the top of the bars and the serial over the bottom, running past both ends;
+  the quiet zones are now required over the clean band between the print, if
+  that band is at least a third of the bars' height and holds the scan line.
+
+Whole-frame decode of this frame: about 460 ms (release, Mac Studio, all
+passes in parallel).
 
 Method for the pixel numbers: open the full-resolution frame, measure the
 symbol's bounding box, and for the narrowest element count pixels across the
