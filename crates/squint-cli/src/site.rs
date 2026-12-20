@@ -4,8 +4,7 @@
 //! under `docs/`; this module embeds those files. Only the names listed here
 //! are ever served, so the path in the URL never reaches the filesystem.
 
-use axum::extract::Path as UrlPath;
-use axum::http::{header, StatusCode};
+use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -58,6 +57,12 @@ pub async fn index() -> Response {
     serve("index.html")
 }
 
-pub async fn file(UrlPath(path): UrlPath<String>) -> Response {
-    serve(&path)
+/// Matches the raw request path against the list. The names are plain ASCII,
+/// so nothing needs decoding, and a path that is not valid UTF-8 once decoded
+/// is simply not on the list.
+pub async fn file(uri: Uri) -> Response {
+    match uri.path().strip_prefix("/docs/") {
+        Some(name) => serve(name),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
