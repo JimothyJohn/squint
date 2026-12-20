@@ -1,5 +1,6 @@
 //! squint: host CLI for the barcode reader.
 
+mod parse;
 mod record;
 mod report;
 mod serve;
@@ -78,6 +79,10 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Add each symbol's data elements to scan records, where its text
+    /// follows ISO/IEC 15434, GS1 or a data identifier. Reads JSONL logs (or
+    /// stdin), writes records to stdout; the logs are not changed.
+    Parse { logs: Vec<PathBuf> },
     /// Continuous: emit a record when a new code set is stable in view.
     Watch {
         #[command(flatten)]
@@ -163,6 +168,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         }
+        Command::Parse { logs } => parse::run(&logs)?,
         Command::Watch {
             source,
             out,

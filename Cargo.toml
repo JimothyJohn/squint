@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/squint-core", "crates/squint-cli"]
+members = ["crates/squint-core", "crates/squint-parse", "crates/squint-cli"]
 
 [workspace.package]
 version = "0.1.0"

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 squint-core = { path = "../squint-core" }
+squint-parse = { path = "../squint-parse" }
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 clap = { version = "4", features = ["derive"] }

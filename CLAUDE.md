@@ -62,6 +62,9 @@ Before writing pipeline code:
             -                   value never is.
             -                   - **Generic output.** A record is a list of decoded symbols plus scan metadata.
             -                     Any meaning attached to the strings belongs to whatever consumes the log, not here.
+  The one exception is syntax, not meaning: `squint-parse` (opt-in, `squint parse`)
+  splits text that follows ISO/IEC 15434, GS1 or a data identifier into its declared
+  elements. It knows no object, and never runs inside `squint-core`.
             -                     - **The core crate stays portable.** No camera, filesystem, network or OS deps in
             -                       `squint-core`. It takes a grayscale buffer and returns symbols. It must build
             -                         for `xtensa-esp32s3-espidf` (std) from day one.
