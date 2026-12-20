@@ -101,7 +101,8 @@ pub fn decode_gray(gray: &GrayImage, mode: Mode) -> (Vec<Symbol>, u64) {
         Mode::Exhaustive => run_passes(frame, &Variant::ALL, &opts),
         Mode::Fallback => {
             let mut found = run_passes(frame, &Variant::PRIMARY, &opts);
-            if found.iter().all(Vec::is_empty) {
+            // A read that only disputes its place is not a result.
+            if found.iter().flatten().all(|d| d.disputes_only) {
                 let rest: Vec<Variant> = Variant::ALL
                     .into_iter()
                     .filter(|v| !Variant::PRIMARY.contains(v))

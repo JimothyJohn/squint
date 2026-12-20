@@ -65,8 +65,26 @@ payloads and found these on `dev` as it stood before the tilted-label change
 | EAN-13 `622637748837` with modules 51 to 59 whited out, 3 px a module | UPC-E `12263776` |
 | Codabar `D1725379:21647.D` with modules 71 to 80 and 163 to 172 whited out, 2 px a module | Codabar `172537:21647.` |
 | Two Code39, ITF or Codabar codes of one length joined along a diagonal seam | a mixture, about 6 times in 2,000 random pairs |
+| Two Code128 or two Code93 codes of one length joined along a diagonal seam, level or tilted up to 15 degrees | a mixture: 8 of 4,000 random pairs (`dev`: 14); 7 of 160 pairs built so the mixture's check characters fit (`crates/squint-core/tests/strong_splices.rs`, the same 7 on `dev`) |
+| The head of one Code128 glued to the tail of another | a mixture: 1 of 4,000 random scenes (`dev`: 5) |
 
-What they share: the decoder accepts the fragment as a whole symbol, the
+The tilted-label change proof-reads the Code128 and Code93 reads it adds
+(tilted, print tight round the bars, the `deskew` pass); a review on
+2026-12-20 found no wrong value among those in about 31,000 scenes. The
+splices above are reads `dev` already made under the stricter quiet-zone
+rules, which are not proof-read. Proof-reading those too closes them but
+loses labels with text printed over part of the bars.
+
+One of them is new with the change, though it does not come from the new
+rules. Code128 `91886087939186` up to module 51, 3 white modules, then
+Code128 `8314156442799794489` from module 29, 45 modules tall, 2 px a module,
+tilted -9 degrees: reported as `91886026154342799794489` by `sharpen`. On
+`dev` the `threshold` pass read a second mixture at the same place and the
+two cancelled; here that second read is measured along the code's own axis,
+fails its band check and is dropped before it can dispute. Two attempts to
+keep it as a dispute brought back more mixtures than they removed.
+
+What the rest share: the decoder accepts the fragment as a whole symbol, the
 fragment reads the same on every line, and nothing in the symbology says a
 piece is missing. The quiet-zone search also grows across gaps inside a
 damaged code and never checks them. Until that is closed, a consumer that

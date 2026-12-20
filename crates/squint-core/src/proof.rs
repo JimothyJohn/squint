@@ -89,7 +89,7 @@ pub fn printed_as(strip: &GrayImage, cols: (usize, usize), expected: &[f32]) -> 
             None => unreadable += 1,
         }
     }
-    unreadable * 4 <= h
+    unreadable * 4 <= h - 2 * edge
 }
 
 /// The largest difference, in modules, between the edge-to-similar-edge

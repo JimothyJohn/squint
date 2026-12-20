@@ -138,13 +138,20 @@ damaged input.
    into bands and each is decoded again: a band that reads something else
    rejects the read. How much else is asked depends on what the symbology can
    vouch for itself:
-   - **Code128 and Code93** carry strong checksums; a piece of another code
-     does not pass for one. They need a quiet zone of six narrow elements,
-     are measured along the code's own axis at any tilt, and where print
-     covers part of the bars' height the quiet zones are needed only over the
-     clean rows through the scan line, if those are at least a third of it.
-     One of two bands must agree. This is what reads a label with print set
-     tight round its barcode.
+   - **Code128 and Code93** carry a checksum over every character, so they
+     may be read on easier terms: a quiet zone of six narrow elements,
+     measured along the code's own axis at any tilt, and where print covers
+     part of the bars' height the quiet zones are needed only over the clean
+     rows through the scan line, if those are at least a third of it. This is
+     what reads a label with print set tight round its barcode. The checksum
+     alone is not proof (two Code128 symbols joined along a seam read as a
+     mixture about once in a hundred tries), so a read that needed those
+     terms is proof-read: its characters say how wide every bar and space is,
+     and the distance from each edge to the next edge of the same kind must
+     match to a third of a module in each quarter of the height, with no
+     single row showing other characters. All four quarters must also decode
+     to the same text. A read that meets the stricter rules below needs one
+     agreeing band of two and is not proof-read, as before.
    - **Everything else** is held to the older, stricter rules: a quiet zone of
      six median runs over the whole height of the bars, measured on the
      decoder's own line, and nothing from the `deskew` pass. Code39, ITF and
@@ -155,9 +162,12 @@ damaged input.
      module.
 
    For those weakly checked symbologies the rule is an aim, not a guarantee:
-   a torn or spliced code can still read as a shorter or mixed value. The
-   known cases are listed in `docs/test-targets.md`. A consumer that needs
-   certainty should take Code128, Code93 and the 2D symbologies only.
+   a torn or spliced code can still read as a shorter or mixed value. Two
+   Code128 or two Code93 symbols joined along a slanted seam can too, when
+   the mixture's check characters happen to fit. The known cases are listed
+   in `docs/test-targets.md`. A consumer that needs certainty should take
+   Code128, Code93 and the 2D symbologies only, and expect one label to
+   carry one symbol per place.
    A 2D read must decode again from its own patch. Two different reads of one
    place are both dropped, except that a 2D read beats a 1D one.
 5. **Merge.** Same symbology and text at the same place is one symbol,

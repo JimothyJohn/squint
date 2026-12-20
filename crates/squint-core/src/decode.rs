@@ -120,7 +120,11 @@ pub fn decode(frame: GrayFrame<'_>, opts: &DecodeOptions) -> Vec<Symbol> {
     for v in Variant::PRIMARY {
         found.push(decode_variant(frame, v, opts));
     }
-    let primary_hit = found.iter().any(|f| !f.is_empty());
+    // A read that only disputes its place is not a result: it must not keep
+    // the other passes from being tried.
+    let primary_hit = found
+        .iter()
+        .any(|f: &Vec<Detection>| f.iter().any(|d| !d.disputes_only));
     if opts.mode == Mode::Exhaustive || !primary_hit {
         for v in Variant::ALL {
             if !Variant::PRIMARY.contains(&v) {
