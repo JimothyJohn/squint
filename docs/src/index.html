@@ -1,0 +1,99 @@
+title: Start here
+eyebrow: Working site · updated Dec 19, 2026
+h1: Read every barcode in view. Report each one exactly, or not at all.
+lede: What squint is, why it is built the way it is, how it reads a code, how to use it, and what has and has not been proven so far.
+---
+<section>
+<div class="wrap">
+  <h2>What squint is</h2>
+  <p>A camera looks at an object. squint finds every barcode in the picture, the striped kind and the square kind, reads them all, and adds one line to a log file saying what it read and where in the picture it was. That is the whole job. It does not read printed text, and it does not know what a serial number or a part number is: it reports the characters and the kind of code, and whatever reads the log decides what they mean.</p>
+  <p>Today it runs on a Mac with a USB microscope, as a command-line tool and a web page you can open from a laptop on the same network. The plan is to move the same reading code onto a camera board the size of a thumb (a Seeed XIAO ESP32-S3 Sense). That second phase has not been started and will not be until the first one passes its tests on real objects.</p>
+
+  <h3>Why it is built this way</h3>
+  <ul>
+    <li><b>Every code, not one.</b> A handheld scanner reads the code you aim it at. A label often carries several, and a fixed camera cannot aim. So squint searches the whole picture and reports them all in one go.</li>
+    <li><b>Exact or absent.</b> A code it cannot read is left out, and you scan again. A code it reads wrongly would sit in the log looking like a fact. So every read is checked a second way before it is reported, and a doubtful one is dropped. See <a href="exact.html">No wrong reads</a>.</li>
+    <li><b>One reader, two bodies.</b> The part that turns pixels into text has no camera, file, network or operating-system code in it, so the same code can run on the Mac and on the small board. See <a href="embedded.html">The camera board</a>.</li>
+    <li><b>Small on purpose.</b> No database, no logins, no machine learning. The output is a text file with one record per line.</li>
+  </ul>
+  <p>What the log is used for is deliberately not part of this project.</p>
+
+  <div class="facts">
+    <div><b>18</b><span>kinds of barcode it asks for; 13 are covered by tests</span></div>
+    <div><b>10</b><span>ways it looks at each picture before giving up</span></div>
+    <div><b>0</b><span>wrong values across 119 tests, all on rendered codes</span></div>
+    <div><b>0 of 20</b><span>real objects read so far: the number that matters, and it has not started</span></div>
+  </div>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>Start here, by role</h2>
+  <p class="intro">One set of pages, six ways in. Each path lists what to read, in order. If a word is unfamiliar, the <a href="glossary.html">glossary</a> has it.</p>
+  <div class="pages three">
+    <div class="page"><span class="who">You put things under the camera</span><h3>Operators</h3><ol>
+      <li><a href="use.html">Using it</a>: open the page, place the object, press Scan</li>
+      <li><a href="use.html#misses">When a code will not read</a></li>
+      <li><a href="glossary.html">Glossary</a></li></ol></div>
+    <div class="page"><span class="who">Your software reads the log</span><h3>Log consumers</h3><ol>
+      <li><a href="record.html">The record</a>: every field, and what it does not tell you</li>
+      <li><a href="exact.html">No wrong reads</a>: how far you can trust a value</li>
+      <li><a href="record.html#names">Symbology names</a></li></ol></div>
+    <div class="page"><span class="who">You change how it reads</span><h3>Decoder engineers</h3><ol>
+      <li><a href="how.html">How it reads</a>: regions, passes, checks, merge</li>
+      <li><a href="exact.html">No wrong reads</a>: the checks and the failures that put them there</li>
+      <li><a href="measured.html">Measured</a>: the numbers to beat, and how to rerun them</li></ol></div>
+    <div class="page"><span class="who">You will port it to the small board</span><h3>Embedded engineers</h3><ol>
+      <li><a href="embedded.html">The camera board</a>: the plan, the risks, what is ready</li>
+      <li><a href="how.html#passes">The passes</a>: which ones earn a place on a small processor</li>
+      <li><a href="measured.html#size">How small a bar can be</a></li></ol></div>
+    <div class="page"><span class="who">You track what is done and what is next</span><h3>Project leads</h3><ol>
+      <li><a href="#status">Where things stand</a>, below</li>
+      <li><a href="measured.html#acceptance">The four acceptance tests</a></li>
+      <li><a href="measured.html#next">What happens next</a></li></ol></div>
+    <div class="page"><span class="who">You want to know how a camera reads a barcode</span><h3>The curious</h3><ol>
+      <li><a href="how.html">How it reads</a></li>
+      <li><a href="exact.html#slice">How a reader gets it wrong</a></li>
+      <li><a href="glossary.html">Glossary</a></li></ol></div>
+  </div>
+</div>
+</section>
+
+<section id="status">
+<div class="wrap">
+  <h2>Where things stand</h2>
+  <p class="intro">As of Dec 19, 2026. The word in front of each line says how far to trust it. Nothing here has been proven on a real barcode yet.</p>
+  <div class="scroll"><table class="status">
+    <thead><tr><th>State</th><th>What</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td><span class="st ok">DECIDED</span></td><td>Barcodes only: no reading of printed text, no meaning attached to values. A value is exact or absent. The reading code stays free of camera, file, network and operating-system code. The small board waits until the Mac version passes.</td><td><a href="exact.html">No wrong reads</a></td></tr>
+      <tr><td><span class="st ok">BUILT, TESTED ON RENDERED CODES</span></td><td>The reader: region search, ten passes, the checks, the merge. A rendered label with nine codes reads 9 of 9 upright, at 8°, 45°, 90° and 180°, inverted and at low contrast. Damaged and spliced codes give the drawn value or nothing.</td><td><a href="how.html">How it reads</a>, <a href="measured.html">Measured</a></td></tr>
+      <tr><td><span class="st ok">BUILT, DRIVEN BY SCRIPT</span></td><td>The command-line tool and the web page: live view, Scan, the log, saved frames, downloads. Every route was exercised by tests and by hand with a stored image as the feed.</td><td><a href="use.html">Using it</a></td></tr>
+      <tr><td><span class="st ok">CAPTURING</span></td><td>The microscope, through the background service on the Mac Studio: 3200 × 1800 frames. The first frame saved shows a bare work mat, with no barcode under the lens.</td><td><a href="use.html#bench">The bench</a></td></tr>
+      <tr><td><span class="st">COMPILES</span></td><td>The reading code builds for the ESP32-S3. It has not been linked into firmware, flashed or run.</td><td><a href="embedded.html">The camera board</a></td></tr>
+      <tr><td><span class="st est">KNOWN MISSES</span></td><td>Striped codes turned about 20° (too far for the reader, too far from the 45° pass). Striped codes whose thinnest bar is under about 2 pixels. Striped codes under a 2-pixel blur.</td><td><a href="measured.html#rendered">Measured</a></td></tr>
+      <tr><td><span class="st est">KNOWN SLOW</span></td><td>The boxes drawn over the live view lag when nothing in view decodes: at the microscope's full resolution one round of looking took 1.7 to 5.7 s. A pressed Scan is not affected.</td><td><a href="measured.html#time">Measured</a></td></tr>
+      <tr><td><span class="st est">NOT PROVEN</span></td><td>Any read of a real barcode. Scan time with real codes in view. How the web page looks in a browser: its routes were tested, the page itself was not looked at by whoever built it.</td><td><a href="measured.html#acceptance">Acceptance</a></td></tr>
+      <tr><td><span class="st">NOT BUILT</span></td><td>Focus, exposure and gain controls on the page. Lighting compensation and perspective correction, both on purpose until a measurement shows the need.</td><td><a href="use.html#page">Using it</a></td></tr>
+      <tr><td><span class="st">NOT STARTED</span></td><td>Firmware for the camera board.</td><td><a href="embedded.html">The camera board</a></td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>Every page, by subject</h2>
+  <div class="pages three">
+    <a class="page" href="how.html"><h3>How it reads</h3><p>From a picture to a list of codes: where it looks, the ten passes, one code at a time, the merge.</p><span class="when">The reader</span></a>
+    <a class="page" href="exact.html"><h3>No wrong reads</h3><p>The rule, the two wrong values the tests caught, and every check that now stands between a guess and the log.</p><span class="when">The reader</span></a>
+    <a class="page" href="use.html"><h3>Using it</h3><p>The bench, the web page, the six commands, camera permission on a Mac, and what to do when a code will not read.</p><span class="when">The tool</span></a>
+    <a class="page" href="record.html"><h3>The record</h3><p>One line per scan: every field, the names of the code kinds, when the continuous mode writes, and how results are graded.</p><span class="when">The output</span></a>
+    <a class="page" href="embedded.html"><h3>The camera board</h3><p>Phase two: the hardware, the plan, the two risks, and what the Mac version has to show first.</p><span class="when">Later</span></a>
+    <a class="page" href="measured.html"><h3>Measured</h3><p>The four acceptance tests and where each stands, read rates and times on rendered scenes, the test suite.</p><span class="when">The numbers</span></a>
+    <a class="page" href="glossary.html"><h3>Glossary</h3><p>Every barcode, camera and software word used here, in a sentence.</p><span class="when">Reference</span></a>
+    <a class="page" href="../"><h3>Live view</h3><p>The camera, with boxes on what it can read. Works when this site is opened from a running <code>squint serve</code>.</p><span class="when">The tool</span></a>
+  </div>
+</div>
+</section>

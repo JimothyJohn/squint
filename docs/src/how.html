@@ -1,0 +1,123 @@
+title: How it reads
+eyebrow: The reader · crates/squint-core
+h1: From a picture to a list of codes
+lede: squint does not read barcodes itself. A library called rxing does. squint decides where rxing should look, shows it the picture several different ways, and decides which of its answers to believe.
+---
+<section>
+<div class="wrap">
+  <h2>The whole path</h2>
+  <figure>
+    <svg class="draw" viewBox="0 0 960 200" role="img" aria-label="Frame, to grey picture, to regions, to ten passes each finding one code at a time and checking it, to merge, to one record">
+      <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+      <g>
+        <rect class="box" x="16" y="60" width="110" height="64" rx="4"/><text x="71" y="88" text-anchor="middle">Frame</text><text class="small" x="71" y="106" text-anchor="middle">grey, 1 byte a pixel</text>
+        <rect class="box" x="166" y="60" width="130" height="64" rx="4"/><text x="231" y="88" text-anchor="middle">1 · Regions</text><text class="small" x="231" y="106" text-anchor="middle">where to look</text>
+        <rect class="box" x="336" y="60" width="130" height="64" rx="4"/><text x="401" y="88" text-anchor="middle">2 · Ten passes</text><text class="small" x="401" y="106" text-anchor="middle">ten ways to look</text>
+        <rect class="box" x="506" y="34" width="170" height="116" rx="4"/><text x="591" y="62" text-anchor="middle">3 · One at a time</text><text class="small" x="591" y="82" text-anchor="middle">read one code</text><text class="small" x="591" y="98" text-anchor="middle">4 · check it</text><text class="small" x="591" y="114" text-anchor="middle">paint it out</text><text class="small" x="591" y="130" text-anchor="middle">look again</text>
+        <rect class="box" x="716" y="60" width="100" height="64" rx="4"/><text x="766" y="88" text-anchor="middle">5 · Merge</text><text class="small" x="766" y="106" text-anchor="middle">one per code</text>
+        <rect class="box" x="856" y="60" width="88" height="64" rx="4"/><text x="900" y="88" text-anchor="middle">Record</text><text class="small" x="900" y="106" text-anchor="middle">one line</text>
+      </g>
+      <g class="line" color="var(--ink)" marker-end="url(#a)">
+        <path d="M126 92H164"/><path d="M296 92H334"/><path d="M466 92H504"/><path d="M676 92H714"/><path d="M816 92H854"/>
+      </g>
+      <text class="small" x="401" y="176" text-anchor="middle">each pass runs on every region</text>
+      <text class="small" x="591" y="176" text-anchor="middle">up to 64 codes a pass</text>
+    </svg>
+    <figcaption>The reading code takes a grey picture and returns a list of codes. Capturing the frame and writing the record belong to the host program, not to the reader.</figcaption>
+  </figure>
+
+  <h3>What it looks like on a label</h3>
+  <figure>
+    <div class="shot">
+      <img src="assets/label.jpg" alt="A rendered label carrying nine barcodes of nine kinds" width="1280" height="720">
+      <svg viewBox="0 0 1920 1080" aria-hidden="true">
+        <rect x="147" y="80" width="504" height="119"/><text x="147" y="68">Code128</text>
+        <rect x="174" y="300" width="351" height="99"/><text x="174" y="288">Code39</text>
+        <rect x="145" y="520" width="287" height="139"/><text x="145" y="508">EAN13</text>
+        <rect x="173" y="800" width="273" height="99"/><text x="173" y="788">ITF</text>
+        <rect x="898" y="144" width="184" height="52"/><text x="898" y="132">DataMatrix</text>
+        <rect x="1313" y="93" width="234" height="234"/><text x="1313" y="81">QR</text>
+        <rect x="903" y="501" width="534" height="129"/><text x="903" y="489">PDF417</text>
+        <rect x="1489" y="509" width="221" height="221"/><text x="1489" y="497">Aztec</text>
+        <rect x="941" y="820" width="276" height="89"/><text x="941" y="808">Code93</text>
+      </svg>
+    </div>
+    <figcaption>A rendered label, not a photograph: nine codes drawn by software with a little blur and noise, used while no camera could be reached. The boxes are the ones squint reported for this image (1920 × 1080, 279 ms, every code found by the <code>raw</code> pass). No real label has been read yet.</figcaption>
+  </figure>
+</div>
+</section>
+
+<section id="regions">
+<div class="wrap">
+  <h2>1 · Find where to look</h2>
+  <p>Handing rxing the whole frame misses codes. Several of its detectors for square codes start searching at the centre of the picture, so an Aztec or Data Matrix code off to one side of a label is never found. The fix is to cut the frame into pieces that each have one candidate near the middle.</p>
+  <p>A barcode is a patch crowded with edges. squint divides the frame into small blocks (so the map is about 240 blocks on its long side) and measures, for each block, how much neighbouring pixels differ. A block counts as busy when it is well above the frame's own background: more than three times the middle block's value, or lower if the frame splits cleanly into quiet and busy. Busy blocks that touch are grouped, the group's rectangle is padded to leave room for the blank margin a code needs, and the 16 largest rectangles become the regions.</p>
+  <p>A region is only a proposal. One that holds printed text or a connector costs a little time and decodes to nothing. The frame as a whole is still searched once, as a net under the regions; a frame that is busy everywhere, or smaller than 128 pixels a side, gets no regions and is searched whole by every pass.</p>
+</div>
+</section>
+
+<section id="passes">
+<div class="wrap">
+  <h2>2 · Look ten ways</h2>
+  <p class="intro">A code that will not read as captured often reads after the picture is changed a little. Each change is a pass. Every code in a record names the pass that found it, so that the passes which never find anything can be dropped on the small board.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Pass</th><th>What it does to the picture</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td class="k">raw</td><td>Nothing</td><td>Clean, well-lit codes. Also the one pass run on the whole frame.</td></tr>
+      <tr><td class="k">contrast</td><td>Stretches the brightness so the darkest 1% is black and the brightest 1% is white</td><td>Faint print, grey-on-grey labels</td></tr>
+      <tr><td class="k">down2 down3 down4</td><td>Contrast, then shrinks by 2, 3 or 4 by averaging</td><td>Striped codes under high magnification: blurred, oversized bars become clean ones a few pixels wide</td></tr>
+      <tr><td class="k">sharpen</td><td>Contrast, then exaggerates edges</td><td>Slightly soft focus</td></tr>
+      <tr><td class="k">threshold</td><td>Turns each pixel black or white by comparing it with its neighbourhood</td><td>Uneven lighting, a shadow or glare across the label</td></tr>
+      <tr><td class="k">invert</td><td>Contrast, then swaps dark and light</td><td>Light marks on a dark surface, such as laser etching</td></tr>
+      <tr><td class="k">rot45 rot135</td><td>Contrast, then turns the picture 45° one way or the other</td><td>Striped codes lying on a diagonal. rxing already handles upright and sideways.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The order is the order of trust. When two passes find the same code, the earlier one gets the credit.</p>
+  <p>rxing has two ways of turning grey into black and white before it reads: one that adapts across the picture, which suits square codes and uneven light, and one that uses a single level for the whole picture, which does better on some striped codes. Each pass uses one of them: the single level for <code>contrast</code> and <code>threshold</code>, the adaptive one for the rest.</p>
+
+  <h3>Two speeds</h3>
+  <p><b>A recorded scan runs every pass</b> and merges what they find. On the Mac the ten passes run at the same time, one per processor thread. One pass regularly finds only some of the codes on a label, so stopping at the first pass that finds anything would drop the rest.</p>
+  <p><b>The live boxes take the short path</b>: <code>raw</code> and <code>contrast</code> first, and the other eight only if those two found nothing. That is quick when something reads and slow when nothing does, which is the lag noted on <a href="measured.html#time">Measured</a>.</p>
+</div>
+</section>
+
+<section id="one">
+<div class="wrap">
+  <h2>3 · One code at a time</h2>
+  <p>Within a pass, squint asks rxing for one code. If it gets one, it works out exactly where that code is, checks it, and then paints that patch of its working copy over with the picture's background brightness, so the next question cannot return the same code. It repeats until rxing finds nothing more or the pass has 64 codes. A read that fails its check is painted out as well, so the search moves on instead of returning the same doubtful answer forever.</p>
+  <p>Finding where a code is turned out to be squint's job too. rxing reports a striped code as two points on one line, which says nothing about how tall the bars are, and in the version used (0.9.4) those points are sometimes in the wrong place. So squint takes the line, finds the true ends of the code along it from the pixels, then follows the bars up and down until they stop. That gives the box, the patch to paint out, and a clean upright strip to check.</p>
+</div>
+</section>
+
+<section id="check">
+<div class="wrap">
+  <h2>4 · Check it</h2>
+  <p>Every read is confirmed a second way before it counts. A striped code must have a blank margin at both ends for the full height of its bars, the right number of bars for its kind, and two separate slices that read the same. A square code must read again from its own patch cut out of the picture. The reasons, and the failures that led to each check, are on <a href="exact.html">No wrong reads</a>.</p>
+</div>
+</section>
+
+<section id="merge">
+<div class="wrap">
+  <h2>5 · Merge</h2>
+  <p>Ten passes over sixteen regions find the same code many times. The merge reduces that to one entry per code on the label. Two reads are of the same place when the outline of one contains the centre of the other. Outlines are used and not upright boxes, because the boxes of neighbouring codes on a diagonal overlap and their outlines do not.</p>
+  <ul>
+    <li>The same kind and text at the same place is one code, credited to the earliest pass.</li>
+    <li>The same text at a different place is a second code. Two identical stickers are two entries.</li>
+    <li>Different text at the same place is a conflict. A square code beats a striped one, because square codes carry error correction. Otherwise both are dropped, and that place stays rejected for the rest of the merge.</li>
+  </ul>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>Who does what</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>Job</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>rxing</td><td>Reads one barcode from one picture. A Rust port of the ZXing library, chosen because it covers striped and square codes in one library with no C code, which is what makes the small board plausible.</td><td>a dependency</td></tr>
+      <tr><td>The reader</td><td>Regions, passes, locating, checking, merging. Grey picture in, list of codes out. No camera, files, network or operating system.</td><td><code>crates/squint-core</code></td></tr>
+      <tr><td>The host program</td><td>Camera capture, the commands, the web page, the log file. Runs the passes on separate threads.</td><td><code>crates/squint-cli</code></td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
