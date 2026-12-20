@@ -27,6 +27,12 @@ pub struct Detection {
     pub symbol: Symbol,
     /// Corners in order around the symbol.
     pub quad: [(f32, f32); 4],
+    /// The read passed the basic cross-checks and failed a stricter one. It
+    /// is never reported, but [`merge`] still lets it dispute another read of
+    /// the same place: two passes that disagree about a place are both
+    /// dropped, and a stricter check that silenced one of them must not let
+    /// the other through.
+    pub disputes_only: bool,
 }
 
 /// Two reads are of the same place when either outline holds the other's
@@ -166,7 +172,7 @@ pub fn decode_variant(
             ));
         }
     }
-    let mut out = dedupe(out);
+    let mut out = dedupe(out, true);
     out.truncate(opts.max_symbols);
     out
 }
@@ -224,24 +230,38 @@ fn find_all(
                     // symbologies in poses they were never readable in, and
                     // every new pose is a new way to misread a piece of
                     // something else: those are not taken from this pass.
-                    let ok = (self_checking || variant != Variant::Deskew)
+                    let basic = (self_checking || variant != Variant::Deskew)
                         && !(is_crop && extent.clipped)
                         && bars_match(name, result.getText(), extent.bars)
-                        && (!ean::covers(name)
-                            || ean::printed_as(&extent.strip, extent.cols, name, result.getText()))
                         && confirm(&extent.strip, &result, name);
-                    (extent.quad, extent.paint, ok)
+                    // The stricter checks sit on top of the basic ones. A
+                    // read that fails only these still disputes its place.
+                    let strict = !basic
+                        || ((!ean::covers(name)
+                            || ean::printed_as(
+                                &extent.strip,
+                                extent.cols,
+                                name,
+                                result.getText(),
+                            ))
+                            && confirm_quarters(&extent.strip, &result, name));
+                    let verdict = match (basic, strict) {
+                        (true, true) => Verdict::Report,
+                        (true, false) => Verdict::DisputeOnly,
+                        (false, _) => Verdict::Drop,
+                    };
+                    (extent.quad, extent.paint, verdict)
                 }
                 // No measurable bar height: not trusted, but paint the scan
                 // line out so the search moves on.
                 None => {
                     let thin = thin_quad(p0, p1);
-                    (thin, thin, false)
+                    (thin, thin, Verdict::Drop)
                 }
             }
         } else {
             match locate_matrix(&pristine, &points, name, &result) {
-                Some(q) => (q, q, true),
+                Some(q) => (q, q, Verdict::Report),
                 // The decoder read it but its points do not lead back to it.
                 // Without a location there is nothing to report or to paint
                 // out. Stop asking for that symbology in this pass so the
@@ -254,7 +274,7 @@ fn find_all(
             }
         };
 
-        if accepted {
+        if accepted != Verdict::Drop {
             let mapped = quad.map(|p| to_frame.apply(p));
             if let Some(rect) = Rect::bounding(&mapped) {
                 out.push(Detection {
@@ -265,12 +285,23 @@ fn find_all(
                         variant: variant.name().to_string(),
                     },
                     quad: mapped,
+                    disputes_only: accepted == Verdict::DisputeOnly,
                 });
             }
         }
         paint_out(&mut work, &paint, fill);
     }
     out
+}
+
+/// What becomes of one read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Report,
+    /// Kept out of the results, kept in the argument: see
+    /// [`Detection::disputes_only`].
+    DisputeOnly,
+    Drop,
 }
 
 /// Which binarizer a decode attempt uses. The decoder's local (hybrid)
@@ -349,25 +380,41 @@ fn bars_match(name: &str, text: &str, bars: usize) -> bool {
     }
 }
 
-/// Cross-checks a 1D read: the upright strip is cut into bands across its
-/// height and each is decoded on its own. A band that reads something else
-/// rejects the symbol.
-///
-/// A symbology with a check character gets two bands, and one of them must
-/// reproduce the text. One without (Code 39, ITF, Codabar) gets four, and all
-/// must: where two such codes are joined along a slanted seam, a scan line
-/// that meets the seam between two characters reads a clean mixture, and so
-/// does every line a little above and below it, which is enough to satisfy
-/// two halves. Further out the seam falls inside a character, and the outer
-/// quarters cannot read the mixture.
+/// Cross-checks a 1D read: the upright strip is cut into an upper and a lower
+/// band and each is decoded on its own. A band that reads something else
+/// rejects the symbol; at least one band (both, for symbologies without a
+/// check character) must reproduce the text.
 fn confirm(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
-    let (w, h) = strip.dimensions();
-    if h < 6 {
+    if strip.height() < 6 {
         return false;
     }
-    let unchecked = UNCHECKED.contains(&name);
+    let Some(halves) = bands_agreeing(strip, result, 2) else {
+        return false;
+    };
+    if UNCHECKED.contains(&name) {
+        halves == 2
+    } else {
+        halves >= 1
+    }
+}
+
+/// The stricter cross-check for a symbology without a check character (Code
+/// 39, ITF, Codabar): the text must also be reproduced in each quarter of
+/// the strip, when the strip has rows enough.
+///
+/// Where two such codes are joined along a slanted seam, a scan line that
+/// meets the seam between two characters reads a clean mixture, and so does
+/// every line a little above and below it, which is enough to satisfy two
+/// halves; further out the seam falls inside a character.
+fn confirm_quarters(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
     // Quarters need a few rows each to be worth decoding.
-    let bands = if unchecked && h >= 12 { 4 } else { 2 };
+    !UNCHECKED.contains(&name) || strip.height() < 12 || bands_agreeing(strip, result, 4) == Some(4)
+}
+
+/// Decodes `strip` in `bands` equal bands. Returns how many reproduced the
+/// text, or `None` if one read something else.
+fn bands_agreeing(strip: &GrayImage, result: &RXingResult, bands: u32) -> Option<u32> {
+    let (w, h) = strip.dimensions();
     let rows = h / bands;
     let only = hints(Some(*result.getBarcodeFormat()));
     let mut reader = MultiUseMultiFormatReader::default();
@@ -377,22 +424,16 @@ fn confirm(strip: &GrayImage, result: &RXingResult, name: &str) -> bool {
         let top = if i + 1 == bands { h - rows } else { i * rows };
         let start = (top * w) as usize;
         let band = &strip.as_raw()[start..start + (rows * w) as usize];
-        let Some(band) = GrayImage::from_raw(w, rows, band.to_vec()) else {
-            return false;
-        };
+        let band = GrayImage::from_raw(w, rows, band.to_vec())?;
         let read = decode_one(&mut reader, &band, &only, Binarize::Hybrid)
             .or_else(|| decode_one(&mut reader, &band, &only, Binarize::Global));
         match read {
             Some(r) if r.getText() == result.getText() => agree += 1,
-            Some(_) => return false,
+            Some(_) => return None,
             None => {}
         }
     }
-    if unchecked {
-        agree == bands
-    } else {
-        agree >= 1
-    }
+    Some(agree)
 }
 
 /// Places a 2D symbol and proves the placement by decoding that patch alone.
@@ -522,13 +563,16 @@ fn background(img: &GrayImage) -> u8 {
 ///   stays rejected, because a wrong value is worse than a missing one.
 /// * The same text at a different place is a second symbol.
 pub fn merge(passes: Vec<Vec<Detection>>) -> Vec<Symbol> {
-    dedupe(passes.into_iter().flatten().collect())
+    dedupe(passes.into_iter().flatten().collect(), false)
         .into_iter()
         .map(|d| d.symbol)
         .collect()
 }
 
-fn dedupe(found: Vec<Detection>) -> Vec<Detection> {
+/// `keep_disputes` leaves the reads that only dispute in the result, for a
+/// later merge across passes; without it they are dropped once they have had
+/// their say.
+fn dedupe(found: Vec<Detection>, keep_disputes: bool) -> Vec<Detection> {
     let mut kept: Vec<Detection> = Vec::new();
     let mut rejected: Vec<Detection> = Vec::new();
     for det in found {
@@ -541,6 +585,11 @@ fn dedupe(found: Vec<Detection>) -> Vec<Detection> {
         };
         let other = &kept[i].symbol;
         if other.symbology == det.symbol.symbology && other.text == det.symbol.text {
+            // The same read again. If this one passed every check, the place
+            // is reported, under the first read's outline and pass.
+            if !det.disputes_only {
+                kept[i].disputes_only = false;
+            }
             continue;
         }
         match (
@@ -554,6 +603,9 @@ fn dedupe(found: Vec<Detection>) -> Vec<Detection> {
                 rejected.push(det);
             }
         }
+    }
+    if !keep_disputes {
+        kept.retain(|d| !d.disputes_only);
     }
     kept
 }
