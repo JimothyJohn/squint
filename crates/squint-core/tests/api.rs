@@ -168,7 +168,8 @@ fn variant_names_match_readme_and_round_trip() {
             "threshold",
             "invert",
             "rot45",
-            "rot135"
+            "rot135",
+            "deskew"
         ]
     );
     for v in Variant::ALL {
@@ -309,6 +310,7 @@ fn passes_merged_in_order_equal_exhaustive_decode() {
         ("upright", scene().0),
         ("rotated 45", rotate(&scene().0, 45.0, 240)),
         ("inverted", invert(&scene().0)),
+        ("tilted 12", rotate(&scene().0, 12.0, 240)),
     ] {
         let f = frame(&img);
         let opts = DecodeOptions::default();
@@ -377,6 +379,86 @@ fn every_pass_reports_frame_coordinates() {
     }
     assert!(seen > 0, "no pass found anything");
     assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
+/// The same on the scene tilted by 12°, between the fixed rotations, where
+/// `deskew` turns a region level: every detection from every pass sits on the
+/// symbol it names in the tilted frame, and `deskew` does find some.
+#[test]
+fn every_pass_reports_frame_coordinates_on_a_tilted_scene() {
+    let deg = 12.0;
+    let (img, drawn) = scene();
+    let tilted = rotate(&img, deg, 240);
+    // Each symbol's ink in the tilted frame: draw it alone, turn it the same way.
+    let ink_in_tilted: Vec<(&str, [u32; 4])> = drawn
+        .iter()
+        .map(|&(name, ink)| {
+            let mut alone = canvas(img.width(), img.height(), 240);
+            let sym = image::imageops::crop_imm(&img, ink[0], ink[1], ink[2], ink[3]).to_image();
+            paste(&mut alone, &sym, ink[0], ink[1]);
+            (name, ink_rect(&rotate(&alone, deg, 240)))
+        })
+        .collect();
+    let f = frame(&tilted);
+    let mut errs = Vec::new();
+    let mut by_deskew = 0;
+    for v in Variant::ALL {
+        for d in decode_variant(f, v, &DecodeOptions::default()) {
+            if v.name() == "deskew" {
+                by_deskew += 1;
+            }
+            let Some(&(_, ink)) = ink_in_tilted.iter().find(|(n, _)| *n == d.symbol.symbology)
+            else {
+                errs.push(format!("{}: unexpected {:?}", v.name(), d.symbol));
+                continue;
+            };
+            let (cx, cy) = d
+                .quad
+                .iter()
+                .fold((0.0, 0.0), |a, p| (a.0 + p.0 / 4.0, a.1 + p.1 / 4.0));
+            if cx < ink[0] as f32
+                || cy < ink[1] as f32
+                || cx > (ink[0] + ink[2]) as f32
+                || cy > (ink[1] + ink[3]) as f32
+            {
+                errs.push(format!(
+                    "{}: {} quad centre ({cx:.0},{cy:.0}) is off the drawn symbol {ink:?}",
+                    v.name(),
+                    d.symbol.symbology
+                ));
+            }
+            if !contains(d.symbol.bbox, ink, 3) {
+                errs.push(format!(
+                    "{}: {} bbox {:?} does not contain the drawn symbol {ink:?}",
+                    v.name(),
+                    d.symbol.symbology,
+                    d.symbol.bbox
+                ));
+            }
+            if d.symbol.variant != v.name() {
+                errs.push(format!(
+                    "{}: symbol credited to {:?}",
+                    v.name(),
+                    d.symbol.variant
+                ));
+            }
+        }
+    }
+    assert!(
+        by_deskew > 0,
+        "deskew found nothing in a scene tilted {deg}°"
+    );
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
+/// `deskew` turns a region level by its own tilt; a scene that is already
+/// level gives it nothing to do.
+#[test]
+fn deskew_reports_nothing_on_a_level_scene() {
+    let (img, _) = scene();
+    let v = Variant::from_name("deskew").expect("deskew is a pass");
+    let got = decode_variant(frame(&img), v, &DecodeOptions::default());
+    assert!(got.is_empty(), "deskew on a level scene: {got:?}");
 }
 
 /// `max_symbols` is an upper bound on what one pass reports.

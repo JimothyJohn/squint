@@ -518,3 +518,202 @@ fn stacked_codes_at_small_tilts_report_only_drawn_values() {
         }
     }
 }
+
+// --- Round 2: short strips of symbologies with no check character ---
+//
+// Code39, ITF and Codabar must read the same text in four bands across the
+// bars' height, or two when the strip is under 12 rows. Strips 9 to 14 px
+// high sit either side of that line.
+
+/// `text` as `fmt`, `module` px a module, bars exactly `h` px high, on white
+/// with a ten-module quiet zone, on a light canvas.
+fn short_strip(fmt: F, text: &str, module: u32, h: u32) -> GrayImage {
+    let row = render(fmt, text, module, 1, 10);
+    // `render` puts the bars in rows 10*module..11*module; repeat one of them.
+    let y = 10 * module;
+    let mut img = canvas(row.width() + 120, h + 20 * module + 120, 240);
+    let mut white = GrayImage::from_pixel(row.width(), h + 20 * module, Luma([255]));
+    for yy in 0..h {
+        for x in 0..row.width() {
+            white.put_pixel(x, 10 * module + yy, *row.get_pixel(x, y));
+        }
+    }
+    paste(&mut img, &white, 60, 60);
+    img
+}
+
+const CHECKLESS_PAIRS: [(F, &str, &str, &str); 4] = [
+    (F::CODE_39, "Code39", "AAAAAAAA", "BBBBBBBB"),
+    (F::CODE_39, "Code39", "12345678", "87654321"),
+    (F::ITF, "ITF", "11111111111111", "22222222222222"),
+    (F::CODABAR, "Codabar", "A11111111B", "A22222222B"),
+];
+
+const STRIP_HEIGHTS: [u32; 6] = [9, 10, 11, 12, 13, 14];
+
+/// Both values of a pair, Codabar with and without start/stop characters.
+fn checkless_allowed(
+    name: &'static str,
+    ta: &'static str,
+    tb: &'static str,
+) -> [(&'static str, &'static str); 4] {
+    let strip = |t: &'static str| -> &'static str {
+        if name == "Codabar" {
+            &t[1..t.len() - 1]
+        } else {
+            t
+        }
+    };
+    [(name, ta), (name, tb), (name, strip(ta)), (name, strip(tb))]
+}
+
+/// Collects every reported symbol outside `allowed`, level and at ±5°.
+fn judge_strip(tag: &str, img: &GrayImage, allowed: &[(&str, &str)], errs: &mut Vec<String>) {
+    for deg in [0.0, -5.0, 5.0] {
+        let scene = if deg == 0.0 {
+            img.clone()
+        } else {
+            rotate(img, deg, 240)
+        };
+        for s in run(&scene, Mode::Exhaustive) {
+            if !allowed.contains(&(s.symbology.as_str(), s.text.as_str())) {
+                errs.push(format!("{tag} at {deg}°: WRONG VALUE {s:?}"));
+            }
+        }
+    }
+}
+
+/// Two codes joined along the strip's diagonal: every row but the first and
+/// last mixes them. Only A or B may come back.
+#[test]
+fn short_checkless_strips_spliced_on_the_diagonal_never_report_a_mixture() {
+    let mut errs = Vec::new();
+    for (fmt, name, ta, tb) in CHECKLESS_PAIRS {
+        for module in [2, 3] {
+            for h in STRIP_HEIGHTS {
+                let a = short_strip(fmt, ta, module, h);
+                let b = short_strip(fmt, tb, module, h);
+                assert_eq!(a.dimensions(), b.dimensions(), "{name}: renders differ");
+                let (w, hh) = a.dimensions();
+                // Bars occupy rows y0..y0+h; splice along their diagonal.
+                let y0 = 60 + 10 * module;
+                let img = GrayImage::from_fn(w, hh, |x, y| {
+                    let below =
+                        y >= y0 && ((y - y0) as u64) * (w as u64) >= (x as u64) * (h as u64);
+                    if below {
+                        *b.get_pixel(x, y)
+                    } else {
+                        *a.get_pixel(x, y)
+                    }
+                });
+                let tag =
+                    format!("{name} {ta}/{tb} strip {h} px, module {module}, diagonal splice");
+                judge_strip(&tag, &img, &checkless_allowed(name, ta, tb), &mut errs);
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
+/// Top rows from one code, the rest from the other, the seam at a third and
+/// at a half of the strip: each band may read a whole code; a read of one
+/// band must never be reported as the other's, nor a mixture.
+#[test]
+fn short_checkless_strips_spliced_across_report_only_drawn_values() {
+    let mut errs = Vec::new();
+    for (fmt, name, ta, tb) in CHECKLESS_PAIRS {
+        for module in [2, 3] {
+            for h in STRIP_HEIGHTS {
+                let a = short_strip(fmt, ta, module, h);
+                let b = short_strip(fmt, tb, module, h);
+                let y0 = 60 + 10 * module;
+                for seam in [h / 3, h / 2] {
+                    let img = GrayImage::from_fn(a.width(), a.height(), |x, y| {
+                        if y >= y0 + seam {
+                            *b.get_pixel(x, y)
+                        } else {
+                            *a.get_pixel(x, y)
+                        }
+                    });
+                    let tag = format!(
+                        "{name} {ta}/{tb} strip {h} px, module {module}, seam after {seam} rows"
+                    );
+                    judge_strip(&tag, &img, &checkless_allowed(name, ta, tb), &mut errs);
+                }
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
+/// Short strips torn: the right 30% or the right 10% whited out (the stop
+/// pattern gone). Nothing whole is drawn: nothing may come back.
+#[test]
+fn short_checkless_strips_torn_decode_to_nothing() {
+    let mut errs = Vec::new();
+    for (fmt, name, ta, _) in CHECKLESS_PAIRS {
+        for module in [2, 3] {
+            for h in STRIP_HEIGHTS {
+                let a = short_strip(fmt, ta, module, h);
+                let bars = ink_rect(&a);
+                for frac in [0.1, 0.3] {
+                    let mut t = a.clone();
+                    let from = bars[0] + bars[2] - (bars[2] as f64 * frac) as u32;
+                    for y in bars[1]..bars[1] + bars[3] {
+                        for x in from..bars[0] + bars[2] {
+                            t.put_pixel(x, y, Luma([255]));
+                        }
+                    }
+                    let tag = format!(
+                        "{name} {ta} strip {h} px, module {module}, torn {:.0}% from the right",
+                        frac * 100.0
+                    );
+                    judge_strip(&tag, &t, &[], &mut errs);
+                }
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
+
+/// Short, whole, legitimate codes with no check character, bars 12 to 20 px
+/// high: the drawn value or nothing. How many come back is printed, not
+/// asserted (a miss is allowed).
+#[test]
+fn short_checkless_codes_decode_exactly_or_not_at_all() {
+    let mut errs = Vec::new();
+    let (mut read, mut total) = (0, 0);
+    for (fmt, name, text) in [
+        (F::CODE_39, "Code39", "SQUINT-39"),
+        (F::ITF, "ITF", "00123456789012"),
+        (F::CODABAR, "Codabar", "A40156B"),
+    ] {
+        let allowed = checkless_allowed(name, text, text);
+        for module in [2, 3] {
+            for h in [12, 14, 16, 18, 20] {
+                let img = short_strip(fmt, text, module, h);
+                for deg in [0.0, -5.0, 5.0] {
+                    let scene = if deg == 0.0 {
+                        img.clone()
+                    } else {
+                        rotate(&img, deg, 240)
+                    };
+                    total += 1;
+                    let got = run(&scene, Mode::Exhaustive);
+                    if !got.is_empty() {
+                        read += 1;
+                    }
+                    for s in got {
+                        if !allowed.contains(&(s.symbology.as_str(), s.text.as_str())) {
+                            errs.push(format!(
+                                "{name} {text} {h} px, module {module}, at {deg}°: WRONG VALUE {s:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("short check-less codes read: {read}/{total}");
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
+}
