@@ -1,0 +1,14 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32s3"
+# Toolchain and IDF checkout stay inside this directory (.embuild/, gitignored).
+ESP_IDF_TOOLS_INSTALL_DIR = "workspace"

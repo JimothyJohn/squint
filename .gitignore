@@ -10,3 +10,7 @@
 *.mp4
 *.mov
 *.mkv
+
+# esp firmware
+firmware/xiao-s3/cfg.toml
+firmware/xiao-s3/.embuild/
