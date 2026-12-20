@@ -1,6 +1,7 @@
 //! Hostile input: empty, truncated, huge, multibyte characters where a byte
-//! index would land mid-character, NULs, and seeded random token soup. Never a
-//! panic, and every `Some` keeps the invariants docs/parse.md states (see
+//! index would land mid-character, NULs, and seeded random token soup, through
+//! both `parse` and `parse_prefix`. Never a panic, never both accepting one
+//! text, and every `Some` keeps the invariants docs/parse.md states (see
 //! `common::violations`).
 
 mod common;
@@ -48,6 +49,7 @@ fn empty_and_header_only_inputs_give_none() {
     }
     for sym in every_symbology() {
         assert_eq!(parse_checked(sym, ""), None, "{sym:?}");
+        assert_eq!(prefix_checked(sym, ""), None, "{sym:?}");
         assert_eq!(parse_checked(sym, HEADER), None, "{sym:?}");
     }
 }
@@ -158,6 +160,7 @@ fn nuls_never_panic_and_never_enter_a_prefix_value() {
             if let Some(p) = p {
                 assert_ne!(p.syntax, Syntax::DataIdentifier, "{sym} {text:?} -> {p:?}");
             }
+            assert_eq!(prefix_checked(sym, text), None, "{sym} {text:?}");
         }
     }
 }
@@ -167,7 +170,8 @@ fn huge_inputs_are_exact_or_absent() {
     let mb = 1 << 20;
     // One megabyte of part number behind 1P.
     let long = format!("1P{}", "A".repeat(mb));
-    if let Some(p) = parse_checked("Code128", &long) {
+    assert_eq!(parse_checked("Code128", &long), None);
+    if let Some(p) = prefix_checked("Code128", &long) {
         assert_eq!(p.elements.len(), 1);
         assert_eq!(p.elements[0].value.len(), mb);
     }
@@ -230,9 +234,9 @@ fn random_token_soup_keeps_the_invariants() {
     ];
     let tokens = [
         "[)>", "\u{1e}", "\u{1d}", "\u{4}", "06", "05", "12", "1P", "S", "P", "11S", "20P", "4L",
-        "1", "12", "123", "1234", "01", GTIN, "00", "10", "17", "261231", "21", "240", "422",
-        "276", "91", "30", "37", "A", "z", "-", " ", "0", "9", "é", "€", "😀", "\u{0}", "\t",
-        "\u{7f}", "]C1", "\r\n",
+        "1", "12", "123", "1234", "01", GTIN, GTIN_BAD, SSCC, "00", "10", "17", "261231", "21",
+        "240", "422", "276", "91", "30", "37", "A", "z", "-", " ", "0", "9", "é", "€", "😀",
+        "\u{0}", "\t", "\u{7f}", "]C1", "\r\n",
     ];
     let syms = [
         "Code128",
@@ -242,6 +246,7 @@ fn random_token_soup_keeps_the_invariants() {
         "QR",
         "EAN13",
         "PDF417",
+        "DataBar",
         "",
     ];
     let mut rng = Rng(0x5eed_1234_abcd_0001);

@@ -10,15 +10,6 @@ use common::*;
 use squint_parse::{data_identifier_title, Basis, Scheme, Syntax, EOT, GS, RS};
 
 /// Every symbology: a 15434 header declares the syntax whatever the code.
-fn all_symbologies() -> Vec<&'static str> {
-    DI_SYMBOLOGIES
-        .iter()
-        .chain(OTHER_SYMBOLOGIES.iter())
-        .copied()
-        .chain(["", "Unknown"])
-        .collect()
-}
-
 #[test]
 fn format_06_doc_example_parses_to_the_doc_elements() {
     let text = format!("{HEADER}06{GS}1PABC-123{GS}S0042{RS}{EOT}");
@@ -238,12 +229,16 @@ fn a_bad_format_06_anywhere_fails_the_whole_message() {
 
 #[test]
 fn unknown_format_is_kept_whole() {
-    // Data not starting with GS, so "its data whole" is unambiguous.
+    // docs/parse.md: everything after the two-digit number, a leading GS
+    // included.
     for (id, data) in [
         ("02", "ISA*00*          *00*"),
         ("12", "free text, kept as is "),
         ("99", ""),
         ("07", "a\u{1d}b\u{1d}c"),
+        ("12", "\u{1d}abc"),
+        ("01", "\u{1d}96\u{1d}1Z9999\u{1d}"),
+        ("09", "\u{1d}\u{1d}"),
     ] {
         let text = format!("{HEADER}{id}{data}{RS}{EOT}");
         let p = parse_checked("QR", &text).unwrap_or_else(|| panic!("{text:?} gave None"));
@@ -282,6 +277,9 @@ fn format_05_with_bad_gs1_data_fails() {
         "422ABC",                  // 422 is numeric
         "42227",                   // 422 is three digits
         "10ABCDEFGHIJKLMNOPQRSTU", // 21 characters, 10 is X..20
+        "0109501101530001",        // wrong check digit
+        "10LOT 7",                 // space in alphanumeric data
+        "91ABC",                   // a stop before any element
     ] {
         let text = format!("{HEADER}05{GS}{body}{RS}{EOT}");
         assert_eq!(parse_checked("DataMatrix", &text), None, "{text:?}");

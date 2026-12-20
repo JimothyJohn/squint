@@ -1,52 +1,83 @@
-//! GS1 element strings, black-box against docs/parse.md: only behind an AIM
-//! symbology identifier for GS1 data (`]C1`, `]d2`, `]Q3`, `]e0`, `]J1`);
+//! GS1 element strings, black-box against docs/parse.md: only behind the AIM
+//! symbology identifier that belongs to the symbol's own symbology (`]C1`
+//! Code128, `]d2` DataMatrix, `]Q3` QR, `]e0` DataBar/DataBarExpanded);
 //! predefined-length data runs into the next AI, other data ends at GS or the
-//! end; too long, too short or non-digits fail the whole parse; an AI outside
-//! the table stops the parse with the rest returned untouched.
+//! end; too long, too short, non-digits, or other data that is not printable
+//! ASCII without space fail the whole parse; 00/01/02 need a correct check
+//! digit; text that does not start with a table AI stops the parse with the
+//! rest returned untouched, and is no parse when it comes before any element.
 
 mod common;
 
 use common::*;
-use squint_parse::{Basis, Syntax, GS};
+use squint_parse::{Basis, Syntax, EOT, GS, RS};
 
-/// Every symbology name, and some that are not: the identifier in the text
-/// declares GS1, whatever the symbology says.
-fn symbologies() -> Vec<&'static str> {
-    DI_SYMBOLOGIES
+/// The identifier and the first symbology it belongs to.
+fn pairs() -> Vec<(&'static str, &'static str)> {
+    GS1_IDS
         .iter()
-        .chain(OTHER_SYMBOLOGIES.iter())
-        .copied()
-        .chain(["", "Unknown"])
+        .flat_map(|(id, syms)| syms.iter().map(move |s| (*id, *s)))
         .collect()
 }
 
 #[test]
-fn each_gs1_symbology_identifier_declares_gs1() {
-    for sid in GS1_IDS {
-        for sym in symbologies() {
-            let text = format!("{sid}01{GTIN}");
-            assert_eq!(
-                parse_checked(sym, &text),
-                gs1(vec![ai("01", GTIN)], ""),
-                "{sym} {text:?}"
-            );
-        }
+fn the_check_digit_helper_agrees_with_published_examples() {
+    // GS1's example GTIN and SSCC, and the SSCC these tests use.
+    assert_eq!(gs1_check_digit("0950110153000"), '3');
+    assert_eq!(gs1_check_digit("10614141123456789"), '7');
+    assert_eq!(with_check("00095011015300000"), SSCC);
+    assert_eq!(with_check(&GTIN[..13]), GTIN);
+    assert_ne!(with_check(&GTIN_BAD[..13]), GTIN_BAD);
+}
+
+#[test]
+fn each_gs1_identifier_declares_gs1_on_its_own_symbology() {
+    for (sid, sym) in pairs() {
+        let text = format!("{sid}01{GTIN}");
+        assert_eq!(
+            parse_checked(sym, &text),
+            gs1(vec![ai("01", GTIN)], ""),
+            "{sym} {text:?}"
+        );
     }
 }
 
 #[test]
-fn other_symbology_identifiers_are_not_gs1() {
+fn a_gs1_identifier_on_another_symbology_is_data() {
+    for (sid, _) in GS1_IDS {
+        let text = format!("{sid}01{GTIN}");
+        for sym in all_symbologies() {
+            if declares_gs1(sym, &text) {
+                continue;
+            }
+            assert_eq!(parse_checked(sym, &text), None, "{sym} {text:?}");
+        }
+    }
+    // The coordinator's example, and the reverse pairings spelled out.
+    for (sym, text) in [
+        ("QR", format!("]C101{GTIN}")),
+        ("Code128", format!("]Q301{GTIN}")),
+        ("Code128", format!("]d201{GTIN}")),
+        ("DataMatrix", format!("]C101{GTIN}")),
+        ("DataMatrix", format!("]e001{GTIN}")),
+        ("QR", format!("]d201{GTIN}")),
+        ("Code39", format!("]C101{GTIN}")),
+        ("EAN13", format!("]e001{GTIN}")),
+    ] {
+        assert_eq!(parse_checked(sym, &text), None, "{sym} {text:?}");
+    }
+}
+
+#[test]
+fn j1_and_other_identifiers_are_not_gs1() {
     for sid in [
-        "]C0", "]C2", "]C4", "]d1", "]d0", "]Q1", "]Q0", "]e1", "]e2", "]J0", "]E0", "]c1", "]D2",
-        "]q3", "]E4", "]I1", "]C", "]", "C1", " ]C1",
+        "]J1", "]J0", "]C0", "]C2", "]C4", "]d1", "]d0", "]Q1", "]Q0", "]e1", "]e2", "]E0", "]c1",
+        "]D2", "]q3", "]E4", "]I1", "]C", "]", "C1", " ]C1",
     ] {
         let text = format!("{sid}01{GTIN}");
-        for sym in symbologies() {
+        for sym in all_symbologies() {
             let p = parse_checked(sym, &text);
-            assert!(
-                p.as_ref().is_none_or(|p| p.syntax != Syntax::Gs1),
-                "{sym} {text:?} -> {p:?}"
-            );
+            assert_eq!(p, None, "{sym} {text:?} -> {p:?}");
         }
     }
 }
@@ -57,16 +88,12 @@ fn a_digit_string_without_an_identifier_is_never_gs1() {
         format!("01{GTIN}"),
         format!("01{GTIN}17261231"),
         format!("01{GTIN}10LOT{GS}21SN1"),
-        "00095011010000000017".to_string(),
+        format!("00{SSCC}"),
         format!("{GS}01{GTIN}"),
         "4220276".to_string(),
     ] {
-        for sym in symbologies() {
-            let p = parse_checked(sym, &text);
-            assert!(
-                p.as_ref().is_none_or(|p| p.syntax != Syntax::Gs1),
-                "{sym} {text:?} -> {p:?}"
-            );
+        for sym in all_symbologies() {
+            assert_eq!(parse_checked(sym, &text), None, "{sym} {text:?}");
         }
     }
 }
@@ -81,23 +108,16 @@ fn predefined_length_runs_into_the_next_ai() {
             ""
         )
     );
-    let text = "]C100000950110153000003202611261231";
+    let text = format!("]C100{SSCC}202611261231");
     assert_eq!(
-        parse_checked("Code128", text),
-        gs1(
-            vec![
-                ai("00", "000950110153000003"),
-                ai("20", "26"),
-                ai("11", "261231"),
-            ],
-            ""
-        )
+        parse_checked("Code128", &text),
+        gs1(vec![ai("00", SSCC), ai("20", "26"), ai("11", "261231")], "")
     );
 }
 
 #[test]
 fn every_fixed_length_ai_in_a_run() {
-    let run = format!("0000095011015300000301{GTIN}02{GTIN}11260101130202151526030317260430");
+    let run = format!("00{SSCC}01{GTIN}02{GTIN}11260101130202151526030317260430");
     // 20, then 422 with four digits before the GS: too long.
     let text = format!("]d2{run}20994222761{GS}10L1");
     assert_eq!(parse_checked("DataMatrix", &text), None, "{text:?}");
@@ -106,7 +126,7 @@ fn every_fixed_length_ai_in_a_run() {
         parse_checked("DataMatrix", &text),
         gs1(
             vec![
-                ai("00", "000950110153000003"),
+                ai("00", SSCC),
                 ai("01", GTIN),
                 ai("02", GTIN),
                 ai("11", "260101"),
@@ -159,6 +179,11 @@ fn variable_length_ends_at_gs_or_the_end() {
             ],
             ""
         )
+    );
+    // A trailing GS ends the last element and adds nothing.
+    assert_eq!(
+        parse_checked("DataBar", &format!("]e010A{GS}")),
+        gs1(vec![ai("10", "A")], "")
     );
 }
 
@@ -256,7 +281,103 @@ fn non_digits_where_digits_are_required_fail() {
 }
 
 #[test]
-fn ai_outside_the_table_stops_with_the_rest_untouched() {
+fn other_data_must_be_printable_ascii_without_space() {
+    for value in [
+        " lot", "lot a", "lot ", "A\tB", "A\u{7f}", "é", "Ａ", "A\u{0}B", "A\u{a0}", "😀",
+        "A\u{1e}",
+    ] {
+        for ai_id in ["10", "21", "240", "400"] {
+            let text = format!("]C1{ai_id}{value}");
+            assert_eq!(parse_checked("Code128", &text), None, "{text:?}");
+            // After a good element too.
+            let text = format!("]C101{GTIN}{ai_id}{value}");
+            assert_eq!(parse_checked("Code128", &text), None, "{text:?}");
+        }
+    }
+    // The ends of the range are fine.
+    assert_eq!(
+        parse_checked("QR", &format!("]Q310!~{GS}21\"/%_")),
+        gs1(vec![ai("10", "!~"), ai("21", "\"/%_")], "")
+    );
+}
+
+#[test]
+fn values_are_never_trimmed_or_cased() {
+    assert_eq!(
+        parse_checked("QR", &format!("]Q310lot-A/b{GS}21aBc%_")),
+        gs1(vec![ai("10", "lot-A/b"), ai("21", "aBc%_")], "")
+    );
+}
+
+#[test]
+fn a_wrong_check_digit_fails_the_whole_parse() {
+    let sscc_bad = format!(
+        "{}{}",
+        &SSCC[..17],
+        (b'0' + (SSCC.as_bytes()[17] - b'0' + 1) % 10) as char
+    );
+    for text in [
+        format!("]C101{GTIN_BAD}"),
+        format!("]C102{GTIN_BAD}3712"),
+        format!("]C100{sscc_bad}"),
+        // After good elements, and before ones that would be fine.
+        format!("]C110LOT{GS}01{GTIN_BAD}"),
+        format!("]C101{GTIN}02{GTIN_BAD}3712"),
+        format!("]C100{sscc_bad}01{GTIN}"),
+    ] {
+        assert_eq!(parse_checked("Code128", &text), None, "{text:?}");
+    }
+    let text = format!("{HEADER}05{GS}01{GTIN_BAD}{RS}{EOT}");
+    assert_eq!(parse_checked("DataMatrix", &text), None, "{text:?}");
+}
+
+/// xorshift64*: deterministic, seeded, no dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+    fn digits(&mut self, n: usize) -> String {
+        (0..n)
+            .map(|_| char::from(b'0' + (self.next() % 10) as u8))
+            .collect()
+    }
+}
+
+/// For a random body, exactly one of the ten final digits parses, and it is
+/// the one the GS1 algorithm gives.
+#[test]
+fn exactly_one_final_digit_parses_for_any_body() {
+    let mut rng = Rng(0x00c0_ffee_0000_0101);
+    for (id, body_len) in [("01", 13), ("02", 13), ("00", 17)] {
+        for _ in 0..500 {
+            let body = rng.digits(body_len);
+            let ok: Vec<char> = ('0'..='9')
+                .filter(|d| {
+                    let v = format!("{body}{d}");
+                    let text = format!("]C1{id}{v}");
+                    let p = parse_checked("Code128", &text);
+                    if let Some(p) = &p {
+                        assert_eq!(p.elements, [ai(id, &v)], "{text:?}");
+                    }
+                    p.is_some()
+                })
+                .collect();
+            assert_eq!(
+                ok,
+                [gs1_check_digit(&body)],
+                "AI {id} body {body}: digits that parse"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_that_is_not_a_table_ai_stops_with_the_rest_untouched() {
     assert_eq!(
         parse_checked("Code128", &format!("]C101{GTIN}91INTERNAL")),
         gs1(vec![ai("01", GTIN)], "91INTERNAL")
@@ -269,10 +390,32 @@ fn ai_outside_the_table_stops_with_the_rest_untouched() {
         parse_checked("DataMatrix", &format!("]d201{GTIN}1726123199x y é")),
         gs1(vec![ai("01", GTIN), ai("17", "261231")], "99x y é")
     );
-    // The first AI unknown: the doc does not say whether "the elements so
-    // far" may be none, so None is fine; if not None, everything is in rest.
-    if let Some(p) = parse_checked("QR", "]Q391ABC") {
-        assert_eq!(Some(p), gs1(vec![], "91ABC"));
+    // Not an AI at all: still the rest (doc: "Text that does not start with
+    // an identifier from the table").
+    assert_eq!(
+        parse_checked("QR", &format!("]Q310A{GS}[)>")),
+        gs1(vec![ai("10", "A")], "[)>")
+    );
+    assert_eq!(
+        parse_checked("QR", &format!("]Q301{GTIN}X")),
+        gs1(vec![ai("01", GTIN)], "X")
+    );
+}
+
+#[test]
+fn a_stop_before_any_element_is_no_parse() {
+    for (sid, sym) in pairs() {
+        for tail in [
+            "91ABC",
+            "X",
+            "[)>",
+            "é",
+            "7003260101",
+            "\u{1d}0109501101530003",
+        ] {
+            let text = format!("{sid}{tail}");
+            assert_eq!(parse_checked(sym, &text), None, "{sym} {text:?}");
+        }
     }
 }
 
@@ -282,33 +425,22 @@ fn an_unknown_ai_does_not_rescue_an_earlier_error() {
         "]C1010950110153091XYZ".to_string(),
         format!("]C110{}{GS}91X", "A".repeat(21)),
         format!("]C1422DE{GS}91X"),
+        format!("]C101{GTIN_BAD}91X"),
     ] {
         assert_eq!(parse_checked("Code128", &text), None, "{text:?}");
     }
 }
 
 #[test]
-fn gs1_values_are_never_trimmed_or_cased() {
-    // Characters of the GS1 alphanumeric set, mixed case.
-    assert_eq!(
-        parse_checked("QR", &format!("]Q310lot-A/b{GS}21aBc%_")),
-        gs1(vec![ai("10", "lot-A/b"), ai("21", "aBc%_")], "")
-    );
-    // Spaces are not in that set and the doc does not say whether the set is
-    // checked: refusal is fine, a trimmed value is not.
-    for (text, value) in [("]Q310 lot a ", " lot a "), ("]Q321SN1 ", "SN1 ")] {
-        if let Some(p) = parse_checked("QR", text) {
-            assert_eq!(p.elements[0].value, value, "{text:?} -> {p:?}");
-        }
+fn identifier_alone_is_no_parse() {
+    for (sid, sym) in pairs() {
+        let p = parse_checked(sym, sid);
+        assert_eq!(p, None, "{sym} {sid:?}");
     }
 }
 
 #[test]
-fn identifier_alone_is_exact_or_absent() {
-    for sid in GS1_IDS {
-        if let Some(p) = parse_checked("Code128", sid) {
-            assert_eq!(p, gs1(vec![], "").expect("some"), "{sid:?}");
-            assert_eq!((p.syntax, p.basis), (Syntax::Gs1, Basis::Declared));
-        }
-    }
+fn gs1_results_are_declared() {
+    let p = parse_checked("Code128", &format!("]C101{GTIN}")).expect("parses");
+    assert_eq!((p.syntax, p.basis), (Syntax::Gs1, Basis::Declared));
 }

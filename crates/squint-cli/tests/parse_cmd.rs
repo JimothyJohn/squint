@@ -1,6 +1,8 @@
 //! `squint parse`, black-box: reads scan records (JSON Lines) from files or
 //! stdin and writes each to stdout, with a `data` key on each symbol whose
-//! text parses and every other field as it was. The logs are not changed.
+//! text declares its syntax (with `--prefix`, also a leading data identifier)
+//! and every other field with the value it had. The logs are not changed.
+//! Key order is not kept (docs/parse.md), so records compare as values.
 //!
 //! Spec: docs/parse.md; `squint parse --help`.
 
@@ -114,11 +116,9 @@ fn each_syntax_and_basis_in_json() {
     let o = parse_cmd(&[], dir.path(), line(&input).as_bytes());
     let recs = stdout_records(&o);
     let s = &recs[0]["symbols"];
-    assert_eq!(
-        s[0]["data"],
-        json!({"syntax": "data_identifier", "basis": "prefix", "elements": [
-            {"scheme": "di", "id": "1P", "value": "ABC-123", "title": "Item identification code assigned by supplier"}]}),
-        "{}",
+    assert!(
+        s[0].get("data").is_none(),
+        "no prefix guess without --prefix: {}",
         recs[0]
     );
     let gs1 = &s[1]["data"];
@@ -172,6 +172,13 @@ fn symbols_that_do_not_parse_have_no_data_key() {
             sym("Code128", "1234P56789ABCDE"),
             sym("DataMatrix", "[)>\u{1e}06\u{1d}-bad\u{1e}\u{4}"),
             sym("Code128", ""),
+            // Declared syntaxes broken by the round-2 rules.
+            sym("QR", "]C10109501101530003"),
+            sym("Code128", "]Q30109501101530003"),
+            sym("Code128", "]J10109501101530003"),
+            sym("Code128", "]C10109501101530001"),
+            sym("Code128", "]C110LOT 7"),
+            sym("Code128", "]C191ABC"),
         ]),
     );
     let o = parse_cmd(&[], dir.path(), line(&input).as_bytes());
@@ -189,29 +196,34 @@ fn stale_data_is_removed_or_replaced() {
         "elements": [{"scheme": "ai", "id": "01", "value": "99999999999999"}]});
     let mut a = sym("QR", "no syntax here");
     a["data"] = stale.clone();
-    let mut b = sym("Code128", "1PABC-123");
+    let mut b = sym("DataMatrix", DOC_TEXT);
     b["data"] = stale.clone();
+    // Text that only the guess would read: without --prefix, stale data goes.
+    let mut d = sym("Code128", "1PABC-123");
+    d["data"] = stale.clone();
     let mut c = sym("Code128", "hello");
     c["data"] = json!(null);
-    let input = record(1, json!([a, b, c]));
+    let input = record(1, json!([a, b, c, d]));
     let o = parse_cmd(&[], dir.path(), line(&input).as_bytes());
     let recs = stdout_records(&o);
     let s = &recs[0]["symbols"];
+    assert!(s[3].get("data").is_none(), "stale data kept: {}", s[3]);
     assert!(
         s[0].get("data").is_none(),
         "stale data kept on text that does not parse: {}",
         s[0]
     );
     assert!(s[2].get("data").is_none(), "null data kept: {}", s[2]);
-    assert_eq!(s[1]["data"]["syntax"], "data_identifier", "{}", s[1]);
+    assert_eq!(s[1]["data"]["syntax"], "iso15434", "{}", s[1]);
     assert_eq!(s[1]["data"]["elements"][0]["value"], "ABC-123", "{}", s[1]);
+    assert_eq!(s[1]["data"]["elements"][1]["value"], "0042", "{}", s[1]);
     assert_eq!(without_data(&recs[0]), without_data(&input));
 }
 
 #[test]
 fn unknown_fields_pass_through_untouched() {
     let dir = TempDir::new("parse-passthrough");
-    let mut s = sym("Code128", "S0042");
+    let mut s = sym("DataMatrix", DOC_TEXT);
     s["confidence"] = json!(0.93);
     s["vendor"] = json!({"raw": [1, null, "x", {"k": [true, false]}]});
     s["text_hex"] = json!("53 30 30 34 32");
@@ -228,7 +240,7 @@ fn unknown_fields_pass_through_untouched() {
     assert_eq!(recs.len(), 1);
     assert_eq!(without_data(&recs[0]), r, "{}", describe(&o));
     assert_eq!(
-        recs[0]["symbols"][0]["data"]["elements"][0]["value"],
+        recs[0]["symbols"][0]["data"]["elements"][1]["value"],
         "0042"
     );
     assert!(recs[0].get("data").is_none(), "data on the record itself");
@@ -487,8 +499,9 @@ fn ten_thousand_records_through_stdin() {
 }
 
 /// `squint file label.png | squint parse` (docs/parse.md): the decoded
-/// records come back whole, and each symbol's `data` is the library's parse
-/// of its symbology and text, serialised.
+/// records come back whole, and each symbol's `data` is the library's
+/// reading of its symbology and text, serialised: `parse`, and with
+/// `--prefix` the guess on text `parse` does not accept.
 #[test]
 fn file_then_parse_end_to_end() {
     let dir = TempDir::new("parse-pipe");
@@ -496,18 +509,114 @@ fn file_then_parse_end_to_end() {
     let f = squint(&["file", "label.png"], dir.path());
     assert!(f.status.success(), "{}", describe(&f));
     let input = jsonl(&String::from_utf8_lossy(&f.stdout));
-    let o = parse_cmd(&[], dir.path(), &f.stdout);
-    let recs = stdout_records(&o);
-    assert_eq!(recs.len(), input.len());
-    for (out, inp) in recs.iter().zip(&input) {
-        assert_eq!(&without_data(out), inp);
-        for s in out["symbols"].as_array().expect("symbols") {
-            let want = squint_parse::parse(
-                s["symbology"].as_str().unwrap_or_default(),
-                s["text"].as_str().unwrap_or_default(),
-            )
-            .map(|p| serde_json::to_value(p).expect("serialise"));
-            assert_eq!(s.get("data").cloned(), want, "{s}");
+    for args in [&[][..], &["--prefix"][..]] {
+        let o = parse_cmd(args, dir.path(), &f.stdout);
+        let recs = stdout_records(&o);
+        assert_eq!(recs.len(), input.len());
+        for (out, inp) in recs.iter().zip(&input) {
+            assert_eq!(&without_data(out), inp);
+            for s in out["symbols"].as_array().expect("symbols") {
+                let (sy, tx) = (
+                    s["symbology"].as_str().unwrap_or_default(),
+                    s["text"].as_str().unwrap_or_default(),
+                );
+                let mut want = squint_parse::parse(sy, tx);
+                if args.contains(&"--prefix") && want.is_none() {
+                    want = squint_parse::parse_prefix(sy, tx);
+                }
+                let want = want.map(|p| serde_json::to_value(p).expect("serialise"));
+                assert_eq!(s.get("data").cloned(), want, "{args:?} {s}");
+            }
         }
     }
+}
+
+/// Plain part numbers that start like data identifiers (docs/parse.md).
+const PART_NUMBERS: [(&str, &str, &str); 3] = [
+    ("P00930-B21", "P", "00930-B21"),
+    ("KSM32RD4/32MEI", "K", "SM32RD4/32MEI"),
+    ("SNP1CXP8C/64G", "S", "NP1CXP8C/64G"),
+];
+
+#[test]
+fn part_numbers_get_no_data_without_prefix() {
+    let dir = TempDir::new("parse-parts");
+    let syms: Vec<Value> = PART_NUMBERS
+        .iter()
+        .flat_map(|(t, ..)| ["Code128", "Code39", "Code93", "DataMatrix"].map(|s| sym(s, t)))
+        .collect();
+    let input = record(1, json!(syms));
+    let o = parse_cmd(&[], dir.path(), line(&input).as_bytes());
+    let recs = stdout_records(&o);
+    assert_eq!(recs, std::slice::from_ref(&input), "{}", describe(&o));
+}
+
+#[test]
+fn prefix_flag_adds_the_untitled_guess() {
+    let dir = TempDir::new("parse-prefix");
+    let mut syms = vec![sym("Code128", "1PABC-123")];
+    syms.extend(PART_NUMBERS.iter().map(|(t, ..)| sym("Code39", t)));
+    // Never on other symbologies, nor on bad data, even with the flag.
+    syms.extend([
+        sym("QR", "1PABC-123"),
+        sym("EAN13", "S0042"),
+        sym("Code128", "1PCAFÉ"),
+        sym("Code128", "1P"),
+        sym("Code128", "2SABC"),
+    ]);
+    let input = record(1, json!(syms));
+    let text = line(&input);
+    fs::write(dir.join("scans.jsonl"), &text).expect("write");
+    for o in [
+        parse_cmd(&["--prefix"], dir.path(), text.as_bytes()),
+        parse_cmd(&["--prefix", "scans.jsonl"], dir.path(), b""),
+    ] {
+        let recs = stdout_records(&o);
+        assert_eq!(recs.len(), 1, "{}", describe(&o));
+        let s = &recs[0]["symbols"];
+        // The doc's JSON shape for a prefix reading: no `title` key at all.
+        assert_eq!(
+            s[0]["data"],
+            json!({"syntax": "data_identifier", "basis": "prefix", "elements": [
+                {"scheme": "di", "id": "1P", "value": "ABC-123"}]}),
+            "{}",
+            recs[0]
+        );
+        for (i, (_, id, value)) in PART_NUMBERS.iter().enumerate() {
+            assert_eq!(
+                s[i + 1]["data"],
+                json!({"syntax": "data_identifier", "basis": "prefix", "elements": [
+                    {"scheme": "di", "id": id, "value": value}]}),
+                "{}",
+                recs[0]
+            );
+        }
+        for x in &s.as_array().expect("symbols")[4..] {
+            assert!(x.get("data").is_none(), "{x}");
+        }
+        assert_eq!(without_data(&recs[0]), input);
+    }
+}
+
+#[test]
+fn prefix_flag_does_not_change_declared_readings() {
+    let dir = TempDir::new("parse-prefix-declared");
+    let input = record(
+        1,
+        json!([
+            sym("DataMatrix", DOC_TEXT),
+            sym("Code128", "]C10109501101530003"),
+            sym("DataMatrix", "[)>\u{1e}06\u{1d}-bad\u{1e}\u{4}"),
+        ]),
+    );
+    let plain = stdout_records(&parse_cmd(&[], dir.path(), line(&input).as_bytes()));
+    let flag = stdout_records(&parse_cmd(
+        &["--prefix"],
+        dir.path(),
+        line(&input).as_bytes(),
+    ));
+    assert_eq!(plain, flag);
+    assert_eq!(flag[0]["symbols"][0]["data"]["basis"], "declared");
+    assert_eq!(flag[0]["symbols"][1]["data"]["syntax"], "gs1");
+    assert!(flag[0]["symbols"][2].get("data").is_none());
 }
