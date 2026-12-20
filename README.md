@@ -1,0 +1,154 @@
+# squint
+
+A vision-based barcode reader. Point a camera at an object, decode every 1D and
+2D barcode in view, log what was read. General purpose: it reports symbology
+and text, and attaches no meaning to either.
+
+Phase 1 (this code) runs on a Mac with a USB UVC microscope. Phase 2 moves the
+same decode core to a Seeed XIAO ESP32-S3 Sense and has not been started.
+
+## Layout
+
+```
+crates/squint-core/   portable: region proposals, preprocessing, decode, result types
+crates/squint-cli/    host only: camera capture, CLI, web UI, JSONL output
+fixtures/images/      real captures, one per test case
+fixtures/expected/    hand-verified expected symbols per image (<image stem>.json)
+docs/test-targets.md  what has been tested: objects, symbologies, sizes in pixels
+scripts/              what the Makefile wraps
+```
+
+## Use
+
+```
+make help
+make build
+
+squint devices                           # list cameras
+squint snap  [-o frame.png]              # grab one frame to disk
+squint scan  [--out scans.jsonl] [--save-images dir/]
+squint file  <image>... [--report]       # decode stored images, no camera
+squint watch [--out scans.jsonl]         # a record whenever a new code set is stable in view
+squint serve [--port 8080] [--watch]     # web UI
+```
+
+Camera commands take `--device N` (index from `squint devices`) or
+`--image <file>`, which replays a still image as the feed. The still feed is
+how the UI and pipeline are worked on where no camera is reachable.
+
+### Camera access on macOS
+
+macOS grants camera access only to processes in the desktop session. **An SSH
+shell is refused outright, with no prompt**, so `snap`, `scan`, `watch` and
+`serve` fail over SSH with a message saying so. Two ways to run them:
+
+- From Terminal on the Mac itself: `make serve`. Approve the camera prompt once.
+- As a LaunchAgent, which can be started over SSH once someone is logged in at
+  the Mac's desktop:
+
+  ```
+  make agent-start        # DEVICE=0 PORT=8080 by default; prints the LAN URL
+  make agent-status
+  make agent-logs
+  make agent-stop         # stops it and removes the plist
+  ```
+
+  The first start raises the camera prompt on the Mac's display; approve it
+  there or over Screen Sharing. The agent does not restart itself and writes to
+  `scans/` and `~/Library/Logs/squint-serve.log`.
+
+### Web UI
+
+`squint serve` binds `0.0.0.0` and prints the LAN URL. One page: live MJPEG
+view with decoded symbols drawn over it, a Scan button (full-resolution decode,
+appended to the log, frame saved), the last records with their frames, and
+downloads for the current frame and the JSONL log.
+
+**There is no authentication. It is a LAN-only development tool: never expose
+it beyond the local network.**
+
+One capture thread owns the camera; the stream, the Scan button and `--watch`
+all read from it.
+
+## Scan record (schema 1)
+
+One JSON object per line, append-only:
+
+```json
+{
+  "schema": 1,
+  "scan_id": "uuid-v7",
+  "timestamp": "RFC 3339, UTC",
+  "station_id": "hostname",
+  "image_sha256": "hex",
+  "image_path": "optional",
+  "image_size": [w, h],
+  "decode_ms": 42,
+  "symbols": [
+    {"symbology": "Code128", "text": "...", "bbox": [x, y, w, h], "variant": "raw"}
+  ]
+}
+```
+
+`image_sha256` is the SHA-256 of the image file's bytes: the PNG saved for a
+camera scan, the input file for `squint file`. `variant` is the preprocessing
+pass that found the symbol.
+
+Symbology names: `Code128`, `Code39`, `Code93`, `EAN13`, `EAN8`, `UPCA`,
+`UPCE`, `ITF`, `Codabar`, `DataBar`, `DataBarExpanded`, `DataMatrix`, `QR`,
+`MicroQR`, `rMQR`, `PDF417`, `Aztec`, `MaxiCode`.
+
+Telepen is deliberately not decoded: rxing 0.9.4's Telepen reader overflows on
+damaged input.
+
+## How decoding works
+
+1. **Propose regions.** Gradient energy is pooled over small blocks; blocks
+   well above the frame's background are grouped into candidate rectangles.
+   Each is decoded as its own crop. This matters because several of rxing's 2D
+   detectors start at the image centre and never find a code off to one side.
+2. **Passes.** Each region goes through `raw`, `contrast`, `down2/3/4`,
+   `sharpen`, `threshold`, `invert`, `rot45`, `rot135`. The `raw` pass also
+   runs on the whole frame as a net under the proposals. A recorded scan runs
+   every pass (in parallel on the host); the live overlay runs `raw` and
+   `contrast` and the rest only if those find nothing.
+3. **One symbol at a time.** Within a pass, each symbol found is painted out
+   and the search repeats.
+4. **Exact or absent.** A 1D read is located from the image (the decoder's own
+   points are not reliable), resampled upright, cut into two bands, and each
+   band is decoded again; a band that reads something else rejects it, and
+   symbologies with no check character need both bands to agree. For the
+   EAN/UPC family, ITF, Code39 and Codabar the number of bars between the
+   quiet zones must also be the number that symbology needs for that text,
+   which is what stops a damaged code of one kind being read as another. A 2D read must
+   decode again from its own patch. Two different reads of one place are both
+   dropped, except that a 2D read beats a 1D one.
+5. **Merge.** Same symbology and text at the same place is one symbol,
+   credited to the earliest pass.
+
+`squint file --report <images>` prints hit rates per symbology and per pass
+against `fixtures/expected`, with timing, and exits 2 on any value that is not
+in the expected file.
+
+### Expected files
+
+`fixtures/expected/<image stem>.json`, written by hand from the object, not
+from the decoder's output:
+
+```json
+{"symbols": [{"symbology": "Code128", "text": "ABC123"}]}
+```
+
+## Development
+
+```
+make lint        # cargo fmt --check, clippy -D warnings
+make test
+make report      # needs fixtures/images
+make esp-check   # squint-core for xtensa-esp32s3-espidf (compile only)
+```
+
+Dependencies added to `squint-core` must build for `xtensa-esp32s3-espidf`;
+`make esp-check` is the test.
+
+Video stays out of git: recordings go in `~/Movies/squint/`.

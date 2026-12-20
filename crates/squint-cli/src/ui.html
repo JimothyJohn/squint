@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>squint</title>
+<style>
+  :root { color-scheme: dark; --bg:#111417; --panel:#1a1f24; --line:#2c343c; --fg:#e6e9ec; --dim:#8b96a1; --hit:#39d98a; --warn:#ffb454; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  header { display:flex; gap:12px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  header .status { color:var(--dim); flex:1; min-width:200px; }
+  header .status.error { color:var(--warn); }
+  button, a.btn { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:6px 12px; font:inherit; cursor:pointer; text-decoration:none; }
+  button.primary { background:var(--hit); color:#06210f; border-color:var(--hit); font-weight:600; }
+  button:disabled { opacity:.5; cursor:wait; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:12px; padding:12px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  .view { position:relative; background:#000; border:1px solid var(--line); line-height:0; }
+  .view img { width:100%; height:auto; display:block; }
+  .view canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:10px; margin-bottom:12px; }
+  .panel h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 8px; }
+  .sym { padding:4px 0; border-bottom:1px solid var(--line); word-break:break-all; }
+  .sym:last-child { border-bottom:0; }
+  .sym .kind { color:var(--hit); }
+  .sym .meta { color:var(--dim); font-size:12px; }
+  .empty { color:var(--dim); }
+  #log .rec { padding:6px; border-bottom:1px solid var(--line); cursor:pointer; }
+  #log .rec:hover, #log .rec.sel { background:#232a31; }
+  #log .rec .t { color:var(--dim); font-size:12px; }
+  #log { max-height:40vh; overflow:auto; }
+  #detail img { width:100%; height:auto; margin-top:8px; border:1px solid var(--line); }
+  pre { margin:8px 0 0; white-space:pre-wrap; word-break:break-all; font-size:12px; color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>squint</h1>
+  <span class="status" id="status">connecting…</span>
+  <button class="primary" id="scan">Scan</button>
+  <a class="btn" href="/frame.png" download="frame.png">Frame PNG</a>
+  <a class="btn" href="/scans.jsonl" download="scans.jsonl">scans.jsonl</a>
+</header>
+<main>
+  <section>
+    <div class="view">
+      <img id="stream" src="/stream.mjpg" alt="live camera view">
+      <canvas id="overlay"></canvas>
+    </div>
+  </section>
+  <aside>
+    <div class="panel"><h2>In view</h2><div id="live" class="empty">nothing decoded</div></div>
+    <div class="panel"><h2>Log</h2><div id="log" class="empty">no records</div></div>
+    <div class="panel" id="detail" hidden><h2>Record</h2><div id="detail-body"></div></div>
+  </aside>
+</main>
+<script>
+"use strict";
+// Decoded text is untrusted: it only ever reaches the page through
+// textContent or canvas fillText, never as HTML.
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+function symRow(s) {
+  const row = el("div", "sym");
+  row.append(el("span", "kind", s.symbology), document.createTextNode(" " + s.text));
+  row.append(el("div", "meta", `bbox ${s.bbox.join(",")} · pass ${s.variant}`));
+  return row;
+}
+
+function drawOverlay(live) {
+  const img = $("stream"), cv = $("overlay");
+  const w = img.clientWidth, h = img.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== w * dpr || cv.height !== h * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!live || !live.image_size || !live.image_size[0]) return;
+  const sx = w / live.image_size[0], sy = h / live.image_size[1];
+  ctx.lineWidth = 2;
+  ctx.font = "12px ui-monospace, Menlo, monospace";
+  for (const s of live.symbols) {
+    const [x, y, bw, bh] = s.bbox;
+    ctx.strokeStyle = "#39d98a";
+    ctx.strokeRect(x * sx, y * sy, bw * sx, bh * sy);
+    const label = `${s.symbology} ${s.text}`.slice(0, 80);
+    const tw = ctx.measureText(label).width + 8;
+    const ty = y * sy > 18 ? y * sy - 18 : (y + bh) * sy + 2;
+    ctx.fillStyle = "rgba(0,0,0,.75)";
+    ctx.fillRect(x * sx, ty, tw, 16);
+    ctx.fillStyle = "#39d98a";
+    ctx.fillText(label, x * sx + 4, ty + 12);
+  }
+}
+
+async function pollLive() {
+  try {
+    const live = await (await fetch("/api/live")).json();
+    const status = $("status");
+    if (live.error) {
+      status.textContent = `${live.source}: ${live.error}`;
+      status.className = "status error";
+    } else {
+      status.textContent = `${live.source} · ${live.image_size[0]}×${live.image_size[1]} · live decode ${live.decode_ms} ms`;
+      status.className = "status";
+    }
+    const box = $("live");
+    box.replaceChildren();
+    if (live.symbols.length) { box.className = ""; live.symbols.forEach((s) => box.append(symRow(s))); }
+    else { box.className = "empty"; box.textContent = "nothing decoded"; }
+    drawOverlay(live);
+  } catch (e) {
+    $("status").textContent = "server unreachable";
+    $("status").className = "status error";
+  }
+  setTimeout(pollLive, 400);
+}
+
+function showRecord(rec, node) {
+  document.querySelectorAll("#log .rec.sel").forEach((n) => n.classList.remove("sel"));
+  if (node) node.classList.add("sel");
+  const body = $("detail-body");
+  body.replaceChildren();
+  if (rec.symbols.length) rec.symbols.forEach((s) => body.append(symRow(s)));
+  else body.append(el("div", "empty", "no symbols decoded"));
+  if (rec.image_path) {
+    const img = el("img");
+    img.alt = "saved frame";
+    img.src = "/frames/" + encodeURIComponent(rec.image_path.split("/").pop());
+    body.append(img);
+  }
+  body.append(el("pre", "", JSON.stringify(rec, null, 2)));
+  $("detail").hidden = false;
+}
+
+async function refreshLog() {
+  try {
+    const recs = await (await fetch("/api/log?n=50")).json();
+    const box = $("log");
+    box.replaceChildren();
+    if (!recs.length) { box.className = "empty"; box.textContent = "no records"; return; }
+    box.className = "";
+    for (const rec of recs.reverse()) {
+      const node = el("div", "rec");
+      node.append(el("div", "t", `${rec.timestamp} · ${rec.symbols.length} symbol(s) · ${rec.decode_ms} ms`));
+      node.append(el("div", "", rec.symbols.map((s) => s.text).join("  |  ").slice(0, 200) || "—"));
+      node.addEventListener("click", () => showRecord(rec, node));
+      box.append(node);
+    }
+  } catch (e) { /* the status line already reports an unreachable server */ }
+}
+
+$("scan").addEventListener("click", async () => {
+  const btn = $("scan");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/scan", { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    const rec = await res.json();
+    await refreshLog();
+    showRecord(rec, document.querySelector("#log .rec"));
+  } catch (e) {
+    $("status").textContent = "scan failed: " + e.message;
+    $("status").className = "status error";
+  } finally { btn.disabled = false; }
+});
+
+window.addEventListener("resize", () => drawOverlay(null));
+pollLive();
+refreshLog();
+setInterval(refreshLog, 5000);
+</script>
+</body>
+</html>

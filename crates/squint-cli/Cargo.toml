@@ -1,0 +1,30 @@
+[package]
+name = "squint-cli"
+description = "Host CLI and web UI for squint: camera capture, JSONL output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "squint"
+path = "src/main.rs"
+
+[dependencies]
+squint-core = { path = "../squint-core" }
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+nokhwa = { version = "0.10", features = ["input-avfoundation"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+time = { version = "0.3", features = ["formatting"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "fs"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+uuid = { version = "1", features = ["v7"] }
+hostname = "0.4"
+
+[dev-dependencies]
+# Tests only: renders the images the black-box CLI tests feed the binary.
+rxing = { version = "0.9.4", default-features = false, features = ["encoders", "full_barcode_format_support"] }
