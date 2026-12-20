@@ -43,7 +43,8 @@ anything after EOT is not.
   that does not start with one fails the whole parse. An identifier with no
   data is an element with an empty value.
 - Format `05`: GS, then a GS1 element string (below).
-- Any other format: one `format` element holding its data whole.
+- Any other format: one `format` element holding everything after the
+  two-digit number, a leading GS included.
 
 **GS1 element string.** Only when the text starts with an AIM symbology
 identifier for GS1 data: `]C1`, `]d2`, `]Q3`, `]e0`, `]J1`. A string of digits
@@ -51,14 +52,17 @@ is never taken for GS1 on its looks. Application identifiers are read from a
 table (00, 01, 02, 10, 11, 13, 15, 17, 20, 21, 240, 241, 250, 30, 37, 400,
 422). Data of predefined length runs into the next identifier; all other data
 ends at GS or the end of the text. Data that is too long, too short, or not
-digits where digits are required fails the whole parse. An identifier outside
+digits where digits are required fails the whole parse; other data must be
+printable ASCII with no space. Text that does not start with an identifier from
 the table stops the parse: the elements so far are returned and everything from
-that identifier on is in `rest`.
+that point on is in `rest` (inside a 15434 message, to the end of the message,
+trailer included). If that happens before any element, there is no parse.
 
 **One data identifier in front of the data** of a Code 128, Code 39, Code 93 or
 DataMatrix symbol, e.g. `1PABC-123`. Tried only for the listed identifiers (P,
 1P, 2P, 20P, 30P, S, 1S, 3S, 11S, T, 1T, D, 9D, 10D, 12D, 14D, 16D, Q, V, 1V,
-4L, K, 1K) with printable data after them. Nothing in such a symbol says it
+4L, K, 1K) with at least one character of data after them, all of it ASCII
+0x20 to 0x7E. Nothing in such a symbol says it
 uses data identifiers, and a bare part number can start the same way, so the
 result is `basis: prefix`: a reading to accept or refuse, not a fact.
 
