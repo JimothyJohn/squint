@@ -1,0 +1,10 @@
+[package]
+name = "squint-parse"
+description = "Splits decoded barcode text into the data elements its own syntax declares (ISO/IEC 15434, ASC MH10 data identifiers, GS1 application identifiers)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Portable like squint-core: no OS, filesystem or network deps.
+serde = { version = "1", features = ["derive"] }

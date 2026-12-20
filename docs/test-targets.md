@@ -35,6 +35,15 @@ pass is 45), and print close to both ends of the bars and overlapping their
 tops, which probably fails the quiet-zone checks. Which check refuses it has
 not been established.
 
+A second look the same day, with `rxing` called directly (Code128 only,
+TryHarder, either binarizer) and zxing-cpp as an independent reader, splits the
+two causes. `rxing` alone reads nothing from the frame as captured, and reads
+the code from the whole frame once it is rotated by 9 degrees: so the tilt
+alone stops the decoder, and no pass covers a tilt between 0 and 45. On that
+rotated frame, and on a tight crop of the bars, `rxing` alone reads it and
+`squint` still reports nothing: so squint's own checks then refuse a correct
+read. The narrowest module is about 7 px (1465 px over at most 200 modules).
+
 Method for the pixel numbers: open the full-resolution frame, measure the
 symbol's bounding box, and for the narrowest element count pixels across the
 thinnest bar (1D) or divide the symbol's side by its module count (2D).

@@ -1,5 +1,6 @@
 //! squint: host CLI for the barcode reader.
 
+mod parse;
 mod record;
 mod report;
 mod serve;
@@ -78,6 +79,18 @@ enum Command {
         /// Also append the records to this JSONL log.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Add each symbol's data elements to scan records, where its text
+    /// follows ISO/IEC 15434, GS1 or a data identifier. Reads JSONL logs (or
+    /// stdin), writes records to stdout; the logs are not changed.
+    Parse {
+        logs: Vec<PathBuf>,
+        /// Also guess: read a Code 128, Code 39, Code 93 or DataMatrix whose
+        /// text starts like a data identifier (`1P…`, `S…`) as that
+        /// identifier and its data. Plain part numbers start the same way,
+        /// so use this only on labels known to be written so.
+        #[arg(long)]
+        prefix: bool,
     },
     /// Continuous: emit a record when a new code set is stable in view.
     Watch {
@@ -164,6 +177,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         }
+        Command::Parse { logs, prefix } => parse::run(&logs, prefix)?,
         Command::Watch {
             source,
             out,

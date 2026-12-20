@@ -11,6 +11,7 @@ same decode core to a Seeed XIAO ESP32-S3 Sense and has not been started.
 
 ```
 crates/squint-core/   portable: region proposals, preprocessing, decode, result types
+crates/squint-parse/  portable, optional: splits decoded text into the data elements its syntax declares
 crates/squint-cli/    host only: camera capture, CLI, web UI, JSONL output
 fixtures/images/      real captures, one per test case
 fixtures/expected/    hand-verified expected symbols per image (<image stem>.json)
@@ -30,6 +31,7 @@ squint scan  [--out scans.jsonl] [--save-images dir/]
 squint file  <image>... [--report]       # decode stored images, no camera
 squint watch [--out scans.jsonl]         # a record whenever a new code set is stable in view
 squint serve [--port 8080] [--watch]     # web UI
+squint parse [--prefix] [scans.jsonl...]  # add the data elements a symbol declares (ISO/IEC 15434, GS1); see docs/parse.md
 ```
 
 Camera commands take `--device N` (index from `squint devices`) or

@@ -1569,6 +1569,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "squint-core",
+ "squint-parse",
  "time",
  "tokio",
  "tokio-stream",
@@ -1585,6 +1586,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "squint-parse"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
