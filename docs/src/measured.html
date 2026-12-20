@@ -1,0 +1,122 @@
+title: Measured
+eyebrow: The numbers · as of Dec 19, 2026
+h1: What has been measured, and on what
+lede: Almost every number here comes from barcodes drawn by software. They show the reader's logic works and where it stops working. They say nothing yet about real labels, real focus or real light.
+---
+<section id="acceptance">
+<div class="wrap">
+  <h2>The four acceptance tests</h2>
+  <p class="intro">Phase one is finished when all four hold on the Mac with the microscope. The camera board waits for that.</p>
+  <div class="scroll"><table class="status">
+    <thead><tr><th>State</th><th>Test</th><th>Where it stands</th></tr></thead>
+    <tbody>
+      <tr><td><span class="st est">0 OF 20</span></td><td>Reads every barcode on at least 20 different real objects, including at least one striped and one square kind, with no wrong values.</td><td>No real object has been read. The first one tried, a RAM module label, gave nothing: see <a href="#real">below</a>.</td></tr>
+      <tr><td><span class="st est">NOT SEEN</span></td><td>The web page shows the live view with boxes on the codes, from a laptop on the network.</td><td>The page is served with the microscope as its source and every route answers. Nobody building it has looked at it in a browser, and no real code has been boxed.</td></tr>
+      <tr><td><span class="st">COMPILES</span></td><td>The reading code builds for the ESP32-S3.</td><td>It compiles as a library. Not linked, loaded or run.</td></tr>
+      <tr><td><span class="st est">NOT MEASURED</span></td><td>From pressing Scan to a record in under 1 second on the Mac Studio.</td><td>Reading alone took 129 ms on a real 3200 × 1800 frame of an empty mat, 479 ms on the RAM label frame, and 160 to 700 ms on rendered 1920 × 1080 labels. The whole path from button to record has not been timed.</td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section id="real">
+<div class="wrap">
+  <h2>The first real label</h2>
+  <p>A RAM module under the microscope, Dec 19, 2026. One frame, 3200 × 1800. The label carries one barcode with the serial number printed beneath it.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Kind and text</td><td>Code 128, <code>1605A5000473338</code>. Read by squint from a cleaned-up copy (last row), and it matches the serial printed under the bars.</td></tr>
+      <tr><td>Size in the frame</td><td>About 1470 × 110 pixels once levelled</td></tr>
+      <tr><td>Thinnest bar</td><td>About 8 pixels, judged by eye. Resolution is not the problem.</td></tr>
+      <tr><td>Tilt</td><td>About 10° from level</td></tr>
+      <tr><td>Margins</td><td>Print sits close to both ends of the bars, and the part number above overlaps their tops.</td></tr>
+      <tr><td>As captured</td><td><b>Nothing read.</b> 479 ms.</td></tr>
+      <tr><td>Turned level by 6° to 14°</td><td>Nothing read.</td></tr>
+      <tr><td>Levelled, bars cut out and placed on plain white</td><td>Read, by the <code>raw</code> pass, in 88 ms.</td></tr>
+    </tbody>
+  </table></div>
+  <p>So two things stand between this label and a read. The tilt: the code is long and low, so at 10° no level line crosses all of its bars, and the nearest turned pass is 45°. And the print around it: levelling alone was not enough, and removing the neighbouring print was. Which step refuses it has not been established. The likely one is squint's own check that a striped code has a blank margin at both ends, which this label does not leave much of; that check is what stopped the <a href="exact.html#slice">wrong reads</a>, so loosening it has to be done against those tests.</p>
+  <p>The frame is not in the test set yet. It goes in together with the change that makes it read.</p>
+</div>
+</section>
+
+<section id="rendered">
+<div class="wrap">
+  <h2>Rendered scenes</h2>
+  <p>One 1920 × 1080 label carrying nine codes of nine kinds (Code 128, Code 39, Code 93, EAN-13, ITF, Data Matrix, QR, PDF417, Aztec) with mild blur and noise, then altered. Release build, Mac Studio, all ten passes at once.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Scene</th><th class="n">Read</th><th class="n">Time</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>Upright</td><td class="n">9 / 9</td><td class="n">275 ms</td><td>all by <code>raw</code></td></tr>
+      <tr><td>Turned 8°</td><td class="n">9 / 9</td><td class="n">414 ms</td><td></td></tr>
+      <tr><td>Turned 90°</td><td class="n">9 / 9</td><td class="n">474 ms</td><td></td></tr>
+      <tr><td>Turned 180°</td><td class="n">9 / 9</td><td class="n">490 ms</td><td></td></tr>
+      <tr><td>Turned 45°</td><td class="n">9 / 9</td><td class="n">702 ms</td><td>striped codes by <code>rot45</code></td></tr>
+      <tr><td>Turned 135°</td><td class="n">8 / 9</td><td class="n">627 ms</td><td>ITF missed</td></tr>
+      <tr><td>Turned 20°</td><td class="n">2 / 9</td><td class="n">325 ms</td><td>striped codes are past what rxing tolerates and 25° away from the <code>rot45</code> pass</td></tr>
+      <tr><td>Light on dark</td><td class="n">9 / 9</td><td class="n">160 ms</td><td>all by <code>invert</code></td></tr>
+      <tr><td>Low contrast with a brightness ramp</td><td class="n">9 / 9</td><td class="n">227 ms</td><td>square codes by <code>contrast</code></td></tr>
+      <tr id="size"><td>Half size: thinnest bar about 1.5 px</td><td class="n">4 / 9</td><td class="n">82 ms</td><td>every striped code missed</td></tr>
+      <tr><td>Blurred by 2 px: thinnest bar about 3 px</td><td class="n">4 / 9</td><td class="n">355 ms</td><td>every striped code missed</td></tr>
+      <tr><td>One Code 128, 2592 × 1944, heavy blur</td><td class="n">1 / 1</td><td class="n">592 ms</td><td>only by <code>down2</code></td></tr>
+      <tr><td>Random rectangles, no codes</td><td class="n">0</td><td class="n">505 ms</td><td>nothing read, correctly</td></tr>
+      <tr><td>Noise, no codes</td><td class="n">0</td><td class="n">260 ms</td><td>nothing read, correctly</td></tr>
+    </tbody>
+  </table></div>
+  <p>No scene produced a wrong value. What the table says about limits: a striped code needs its thinnest bar to cover about 2 pixels or more and to be in focus, and striped codes between upright and 45° are a gap. Square codes were lost in none of these scenes except the 20° turn.</p>
+  <p>Which passes found the nine codes on the upright label when each pass was run alone: <code>raw</code>, <code>contrast</code>, <code>sharpen</code> and <code>threshold</code> found all nine; <code>down2</code> and <code>down3</code> four; <code>down4</code>, <code>rot45</code> and <code>rot135</code> two; <code>invert</code> none. On a clean label most passes are redundant. They exist for the labels that are not clean.</p>
+</div>
+</section>
+
+<section id="time">
+<div class="wrap">
+  <h2>Time</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th class="n">Time</th><th>On what</th></tr></thead>
+    <tbody>
+      <tr><td>A recorded scan, reading only</td><td class="n">160–700 ms</td><td>rendered 1920 × 1080 labels, ten passes at once</td></tr>
+      <tr><td>A recorded scan, reading only</td><td class="n">129 ms</td><td>a real microscope frame, 3200 × 1800, an empty mat</td></tr>
+      <tr><td>A recorded scan, reading only</td><td class="n">479 ms</td><td>the RAM label frame, 3200 × 1800, nothing read</td></tr>
+      <tr><td>Ten passes one after another</td><td class="n">963 ms</td><td>the upright rendered label. <code>raw</code> alone is 257 ms, <code>rot45</code> and <code>rot135</code> about 200 ms each.</td></tr>
+      <tr><td>One round of the live boxes</td><td class="n">0.15 s</td><td>the empty-mat frame replayed as the feed</td></tr>
+      <tr><td>One round of the live boxes</td><td class="n">0.9 s</td><td>the RAM label frame replayed as the feed, nothing read</td></tr>
+    </tbody>
+  </table></div>
+  <p>The live boxes run <code>raw</code> and <code>contrast</code>, then the other eight passes only if those found nothing. Until Dec 19 the passes ran one after another, and a round on the RAM label frame took about 2.5 s (0.26 s on the empty mat); they now run side by side. All four live figures were taken while the Mac was heavily loaded with unrelated work, and with a stored frame as the feed. On the camera itself, before the change, rounds of 1.7 to 5.7 s were seen; it has not been re-measured there since.</p>
+</div>
+</section>
+
+<section id="tests">
+<div class="wrap">
+  <h2>The test suite</h2>
+  <p>119 tests, all passing, about two and a half minutes to run (<code>make test</code>). None needs a camera: camera features are exercised with a stored picture as the feed. <code>FEATURES.md</code> in the repository lists every promised behaviour and the tests that hold it.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Group</th><th>What it holds</th></tr></thead>
+    <tbody>
+      <tr><td>Round trips</td><td>Thirteen kinds of code drawn and read back exactly; boxes sit on the bars; codes in a corner of the frame are found.</td></tr>
+      <tr><td>Foreign reads</td><td>Torn, cut, spliced and edge-clipped codes at many angles give the drawn value or nothing. The slow group.</td></tr>
+      <tr><td>Negatives</td><td>Blank, noise, clutter, text-like rows, stripes and gratings give nothing.</td></tr>
+      <tr><td>Scenes</td><td>Several codes in one frame, turned, inverted and at low contrast.</td></tr>
+      <tr><td>Interface and merge</td><td>Bad picture sizes are refused without a crash; pass names and order; the merge rules.</td></tr>
+      <tr><td>Command line</td><td><code>file</code>, <code>scan</code>, <code>snap</code>, <code>watch</code> and the report's exit codes.</td></tr>
+      <tr><td>Web page</td><td>Every route, the saved-frame route refusing anything outside its folder, several Scans at once.</td></tr>
+      <tr><td>This site</td><td>Every page and link resolves, the navbar is the same everywhere, nothing outside the site is served, and the assembled pages are up to date.</td></tr>
+      <tr><td>Real pictures</td><td>Runs over <code>fixtures/</code>. Empty today.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Not tested: listing cameras, capturing from one, and the background service script. Those only run on the bench.</p>
+</div>
+</section>
+
+<section id="next">
+<div class="wrap">
+  <h2>What happens next</h2>
+  <ol>
+    <li>Make the RAM label read: handle a tilt between level and 45°, and find which check refuses a code with print in its margins. Its frame and a hand-written expected file go into <code>fixtures/</code> with that change.</li>
+    <li>Time a pressed Scan end to end at full size, and the live boxes on the camera.</li>
+    <li>Look at the web page in a browser.</li>
+    <li>Repeat for 20 objects, recording each in <code>docs/test-targets.md</code>. Every capture that exposes a fault stays in the set.</li>
+  </ol>
+</div>
+</section>

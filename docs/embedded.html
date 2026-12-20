@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Assembled by scripts/site.sh from docs/src/embedded.html. Edit that file, then run make site. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>squint · The camera board</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<nav class="navbar" aria-label="squint docs">
+  <div class="wrap">
+    <a class="home" href="index.html">squint</a>
+    <ul>
+      <li><a href="index.html">Start here</a></li>
+      <li><a href="how.html">How it reads</a></li>
+      <li><a href="exact.html">No wrong reads</a></li>
+      <li><a href="use.html">Using it</a></li>
+      <li><a href="record.html">The record</a></li>
+      <li><a href="embedded.html" aria-current="page">The camera board</a></li>
+      <li><a href="measured.html">Measured</a></li>
+      <li><a href="glossary.html">Glossary</a></li>
+    </ul>
+    <a class="live" href="../">live view</a>
+  </div>
+</nav>
+
+<header class="band">
+  <div class="wrap">
+    <p class="eyebrow">Phase two · not started</p>
+    <h1>The same reader on a board the size of a thumb</h1>
+    <p class="lede">The plan is to run the reading code on a Seeed XIAO ESP32-S3 Sense: a small processor board with a camera clipped on. Nothing on this page is built. It records the plan, the risks and what the Mac version has to prove first.</p>
+  </div>
+</header>
+
+<main>
+<section>
+<div class="wrap">
+  <h2>The rule</h2>
+  <p>Phase two does not start until phase one meets <a href="measured.html#acceptance">its four acceptance tests</a>. One of the four is met in a narrow sense today.</p>
+  <div class="scroll"><table class="status">
+    <thead><tr><th>State</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td><span class="st ok">DECIDED</span></td><td>The board, the language (Rust on Espressif's standard-library framework), and that the reader is shared with the Mac version and not rewritten.</td></tr>
+      <tr><td><span class="st">COMPILES</span></td><td>The reading code builds for the board's processor (<code>make esp-check</code>). That is a compile of the library alone: nothing was linked into firmware, loaded onto a board or run.</td></tr>
+      <tr><td><span class="st est">NOT KNOWN</span></td><td>Whether the reader and rxing fit in the board's memory. How long a read takes on it. Whether its camera can resolve a small label code at all. Which sensor the board in hand carries.</td></tr>
+      <tr><td><span class="st">NOT STARTED</span></td><td>Firmware, the camera driver, any output from the board.</td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>The hardware</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td>Processor board</td><td>XIAO ESP32S3: the processor, USB-C, 8 MB of extra memory (PSRAM).</td></tr>
+      <tr><td>Camera board</td><td>The expansion board that clips onto it. The sensor is expected to be an OV2640; newer boards may carry an OV3660. To be confirmed on the one in hand.</td></tr>
+      <tr><td>Mount today</td><td>Over the same label as the microscope, about 45° off straight-down and probably too far away. It is temporary. The right response to a bad view is to ask for the board to be moved, not to write software around the mount.</td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>What carries over from the Mac version</h2>
+  <ul>
+    <li><b>The reader, unchanged.</b> It takes a grey picture and returns codes, and contains nothing tied to the Mac. A dependency may be added to it only if it also builds for the board.</li>
+    <li><b>Evidence about which passes matter.</b> Every code in every record names the pass that found it. Once real objects have been scanned, the passes that never find anything first can be left off the board, where each pass costs time and memory the Mac never notices. The Mac runs ten at once on ten threads; the board cannot.</li>
+    <li><b>The pixel budget.</b> For every real code scanned, <code>docs/test-targets.md</code> is to record its size in pixels and the width of its thinnest bar. That table says how much of the board camera's view a code must fill.</li>
+    <li><b>The picture set.</b> Real captures with hand-written expected values test the board's reader the same way they test the Mac's.</li>
+  </ul>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>The two risks</h2>
+  <h3>1 · Optics, not computing</h3>
+  <p>Small label codes are a few millimetres across. A striped code reads only when its thinnest bar covers about 2 pixels or more: on the rendered tests, a label shrunk until its thinnest bar was about 1.5 pixels lost every striped code, while the square codes on it still read. The board's camera has far fewer pixels than the microscope and a lens focused for a room, not for a label a few centimetres away.</p>
+  <p>So expect to refocus the lens or add a close-up lens, fix the distance with a jig, and control the light. Size the view to the code and not to the whole object. Work this out with pictures from the board before writing decode code for it.</p>
+  <h3>2 · Memory and speed</h3>
+  <p>rxing was written for computers with plenty of memory. If it does not fit or is too slow, the fallback is C libraries behind the same interface: Espressif's own scanner for striped codes and QR, and libdmtx for Data Matrix. The checks on <a href="exact.html">No wrong reads</a> sit in squint's code, outside rxing, so they would still apply.</p>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>The first steps, when it starts</h2>
+  <ol>
+    <li>Capture grey frames from the board and look at them. Decide the optics.</li>
+    <li>Read at the lowest resolution that works.</li>
+    <li>Send the decoded codes over the USB serial port. Wi-Fi later.</li>
+  </ol>
+  <h3>Off-axis views</h3>
+  <p>The 45° mount is a useful stress test, but a real installation puts the camera at a fixed, known position square to the code. So the order is: measure read rates at the angle first; if they are poor, try one cheap correction (stretching the picture along the tilted direction); build general perspective correction only if the numbers demand it. A square mount is the real fix.</p>
+</div>
+</section>
+</main>
+
+<footer><div class="wrap">squint docs. Sources in docs/src; <code>make site</code> assembles them and <code>squint serve</code> carries them at <code>/docs/</code>. The code is the authority: where a page and the source disagree, the page is wrong.</div></footer>
+</body>
+</html>

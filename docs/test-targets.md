@@ -12,31 +12,37 @@ budget for the ESP32 port (a 1D bar needs about 2 pixels or more).
 | 1 | HD Pro Webcam C920 | Not used. |
 | 2 | Logi Webcam C920e | Not used. |
 
-From `squint devices` on the Mac Studio, 2026-12-19. Supported resolutions and
-frame rates of the microscope are not recorded yet: they need an open device.
+From `squint devices` on the Mac Studio, 2026-12-19. Opened at its highest
+resolution the microscope delivers 3200x1800 (YUYV, reported as 30 fps).
 
 ## Real targets
 
-One so far, captured through `squint serve` (`GET /frame.png`) on 2026-12-19,
-3200x1800. The frame is not in `fixtures/`: it shows a serial number.
+One so far, 2026-12-19: a RAM module label (part number F4-3000C15Q-16GVRB), one
+3200x1800 frame taken through `squint serve` running as the LaunchAgent. The
+frame is not committed yet; it goes into `fixtures/` with the change that
+makes it decode.
 
 | Object | Frame | Symbology | Text | Size (px) | Narrowest bar/module (px) | Decoded | Pass |
 |---|---|---|---|---|---|---|---|
-| G.Skill desktop RAM module label (F4-3000C15Q-16GVRB), tilted about 9° | not committed | Code128 | the 15-character serial printed after `SN:`, with no prefix | about 1465 wide; about 100 high clear of text | about 7 (1465 px over at most 200 modules) | **No** | none |
+| RAM module label | not committed | Code128 | `1605A5000473338` | about 1470 x 110, tilted about 10 degrees | about 8 (by eye) | no | - |
 
-Why it is missed (checked 2026-12-19; ground truth from zxing-cpp on a
-deskewed crop, which matches the printed serial):
+The text is what squint read from a cleaned copy (levelled, bars cut out, placed
+on white: `raw`, 88 ms) and it matches the serial printed under the bars. As
+captured it decodes to nothing (479 ms), and so does the frame turned level by
+6 to 14 degrees. Two causes are in play: the tilt (a long, low code at 10
+degrees has no level scan line across all its bars, and the nearest rotated
+pass is 45), and print close to both ends of the bars and overlapping their
+tops, which probably fails the quiet-zone checks. Which check refuses it has
+not been established.
 
-- **Skew.** `rxing` alone (Code128 only, TryHarder, either binarizer) reads
-  nothing from the frame as captured, and reads the code from the same frame
-  rotated by 9°. No pass covers a tilt between 0° and 45°.
-- **Guards.** On the deskewed frame, and on a tight crop of the bars, `rxing`
-  alone reads it and `squint` still reports nothing. The label prints the model
-  number over the top of the bars, the serial over the bottom, and "Feb" about
-  70 px left of the first bar, so the full-height quiet-zone and two-band
-  checks are the likely cause. Not narrowed down further.
-- Live decode of this frame in `serve` took 2.2 to 4.6 s (`decode_ms` from
-  `/api/live`); `squint file` on the saved frame took 0.42 s.
+A second look the same day, with `rxing` called directly (Code128 only,
+TryHarder, either binarizer) and zxing-cpp as an independent reader, splits the
+two causes. `rxing` alone reads nothing from the frame as captured, and reads
+the code from the whole frame once it is rotated by 9 degrees: so the tilt
+alone stops the decoder, and no pass covers a tilt between 0 and 45. On that
+rotated frame, and on a tight crop of the bars, `rxing` alone reads it and
+`squint` still reports nothing: so squint's own checks then refuse a correct
+read. The narrowest module is about 7 px (1465 px over at most 200 modules).
 
 Method for the pixel numbers: open the full-resolution frame, measure the
 symbol's bounding box, and for the narrowest element count pixels across the

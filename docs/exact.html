@@ -1,0 +1,169 @@
+<!doctype html>
+<!-- Assembled by scripts/site.sh from docs/src/exact.html. Edit that file, then run make site. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>squint · No wrong reads</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<nav class="navbar" aria-label="squint docs">
+  <div class="wrap">
+    <a class="home" href="index.html">squint</a>
+    <ul>
+      <li><a href="index.html">Start here</a></li>
+      <li><a href="how.html">How it reads</a></li>
+      <li><a href="exact.html" aria-current="page">No wrong reads</a></li>
+      <li><a href="use.html">Using it</a></li>
+      <li><a href="record.html">The record</a></li>
+      <li><a href="embedded.html">The camera board</a></li>
+      <li><a href="measured.html">Measured</a></li>
+      <li><a href="glossary.html">Glossary</a></li>
+    </ul>
+    <a class="live" href="../">live view</a>
+  </div>
+</nav>
+
+<header class="band">
+  <div class="wrap">
+    <p class="eyebrow">The reader · the rule everything else bends to</p>
+    <h1>A missed code is acceptable. A wrong value never is.</h1>
+    <p class="lede">A code squint cannot read is left out of the record and someone scans again. A code it reads wrongly goes into the log looking exactly like a right one, and nothing downstream can tell. So squint gives up reads to avoid guesses.</p>
+  </div>
+</header>
+
+<main>
+<section>
+<div class="wrap">
+  <h2>What the rule costs</h2>
+  <p>Every check below throws away some reads that were in fact right. That is the trade, and it is deliberate. The known misses today are striped codes turned about 20°, striped codes whose thinnest bar is under about 2 pixels, and striped codes under a 2-pixel blur. They read as nothing, not as something else. The first real label tried is also a miss, and the margin check below is one likely reason: see <a href="measured.html#real">Measured</a>.</p>
+  <p>The rule has been tested on rendered codes only: clean ones, damaged ones and deliberately misleading ones. It has met one real label so far, and read nothing from it.</p>
+</div>
+</section>
+
+<section id="slice">
+<div class="wrap">
+  <h2>How a reader gets it wrong</h2>
+  <p>A striped code is read along one thin line across the bars. The reader does not see a code; it sees a row of dark and light widths and asks whether they spell something in any of the kinds it knows.</p>
+  <p>The short retail codes (UPC-E has 17 bars, EAN-8 has 22) are easy to spell by accident. Their only self-check is a single digit, which a random run of digits passes one time in ten. So when the line crosses just part of a bigger code, the piece it sees can come back as a valid short code: a value that was never printed anywhere.</p>
+  <figure>
+    <svg class="draw" viewBox="0 0 960 250" role="img" aria-label="A scan line crossing only part of a long barcode, and the same line crossing a torn code">
+      <defs>
+        <pattern id="bars" width="46" height="10" patternUnits="userSpaceOnUse">
+          <rect class="bar" x="0" width="3" height="10"/><rect class="bar" x="6" width="6" height="10"/><rect class="bar" x="15" width="3" height="10"/><rect class="bar" x="21" width="9" height="10"/><rect class="bar" x="33" width="3" height="10"/><rect class="bar" x="39" width="4" height="10"/>
+        </pattern>
+      </defs>
+      <text x="24" y="30">A long code lying on a diagonal</text>
+      <g transform="rotate(-14 240 130)"><rect x="40" y="80" width="400" height="100" fill="url(#bars)"/></g>
+      <path class="badline" d="M150 132H330"/>
+      <text class="small" x="150" y="226">The level line crosses a slice of it. Light at both ends,</text>
+      <text class="small" x="150" y="242">17 bars between: it can spell a UPC-E.</text>
+
+      <text x="520" y="30">A code torn at one end</text>
+      <rect x="520" y="80" width="250" height="100" fill="url(#bars)"/>
+      <path class="line" stroke-dasharray="5 4" d="M770 70L760 100L774 130L762 160L772 190"/>
+      <rect class="ghost" x="776" y="80" width="150" height="100" fill="url(#bars)"/>
+      <path class="badline" d="M505 130H785"/>
+      <text class="small" x="520" y="226">What is left can spell a different, shorter kind of code,</text>
+      <text class="small" x="520" y="242">and it spells it the same way on every line.</text>
+    </svg>
+    <figcaption>The two ways the test suite produced a wrong value before the checks below went in. Both came back as a UPC-E or EAN-8 that was never drawn.</figcaption>
+  </figure>
+  <p>This is not hypothetical. The adversarial tests (torn, cut and spliced codes at several angles) made it happen twice during the build. Reading the same strip on two lines did not catch it, because a damaged code misreads the same way on every line. The checks that did catch it are the first three below.</p>
+</div>
+</section>
+
+<section id="checks">
+<div class="wrap">
+  <h2>What a striped code must pass</h2>
+  <figure>
+    <svg class="draw" viewBox="0 0 960 240" role="img" aria-label="A barcode with a blank margin at each end over its full height, cut into an upper and a lower band">
+      <defs>
+        <pattern id="bars2" width="46" height="10" patternUnits="userSpaceOnUse">
+          <rect class="bar" x="0" width="3" height="10"/><rect class="bar" x="6" width="6" height="10"/><rect class="bar" x="15" width="3" height="10"/><rect class="bar" x="21" width="9" height="10"/><rect class="bar" x="33" width="3" height="10"/><rect class="bar" x="39" width="4" height="10"/>
+        </pattern>
+      </defs>
+      <rect class="zone" x="200" y="50" width="70" height="120"/><rect class="zone" x="640" y="50" width="70" height="120"/>
+      <rect x="270" y="50" width="370" height="120" fill="url(#bars2)"/>
+      <path class="hitline" stroke-dasharray="6 4" d="M200 110H710"/>
+      <text class="small" x="235" y="40" text-anchor="middle">blank margin</text>
+      <text class="small" x="675" y="40" text-anchor="middle">blank margin</text>
+      <text class="small" x="455" y="40" text-anchor="middle">bars counted between the margins</text>
+      <text x="730" y="86">upper band: read again</text>
+      <text x="730" y="146">lower band: read again</text>
+      <path class="line" d="M190 50V170M186 50H194M186 170H194"/>
+      <text class="small" x="180" y="114" text-anchor="end">margins hold</text><text class="small" x="180" y="128" text-anchor="end">top to bottom</text>
+      <text class="small" x="455" y="200" text-anchor="middle">the strip is resampled upright from the picture before any of this</text>
+    </svg>
+    <figcaption>The margin is called the quiet zone. Every kind of striped code requires one at each end.</figcaption>
+  </figure>
+  <div class="scroll"><table>
+    <thead><tr><th>Check</th><th>What it requires</th><th>What it stops</th></tr></thead>
+    <tbody>
+      <tr><td>Real ends</td><td>Both ends of the code are a blank margin inside the picture: a light run at least six typical bar-widths long. The edge of the picture, or of a region cut from it, does not count.</td><td>A code running off the edge being read as a shorter one</td></tr>
+      <tr><td>Margins top to bottom</td><td>The margin is blank over the whole height of the bars, not just on the line the reader used.</td><td>A line cutting across part of a bigger code. Above and below that line, the neighbouring bars run straight through the "margin".</td></tr>
+      <tr><td>Bar count</td><td>The number of bars between the margins is the number that kind of code needs for that text (table below).</td><td>A damaged code of one kind spelling a value in another</td></tr>
+      <tr><td>Two bands</td><td>The upright strip is cut into an upper and a lower half and each is read on its own. A half that reads something different rejects the code. Kinds with no check character (Code 39, ITF, Codabar) need both halves to agree; the rest need one.</td><td>A one-off misread from dirt, glare or noise on a single line</td></tr>
+      <tr><td>Whole in its region</td><td>If the bars are still going when a region ends, that region's read is dropped. The region holding the whole code reports it.</td><td>A cut-off code</td></tr>
+      <tr><td>Tall enough</td><td>Bars at least 6 pixels tall.</td><td>A line of text or a row of dots passing for bars</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Bar counts</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Kind</th><th>Bars it must have</th></tr></thead>
+    <tbody>
+      <tr><td>UPC-E</td><td class="k">17</td></tr>
+      <tr><td>EAN-8</td><td class="k">22</td></tr>
+      <tr><td>EAN-13, UPC-A</td><td class="k">30</td></tr>
+      <tr><td>ITF</td><td class="k">5 for each pair of digits, plus 4</td></tr>
+      <tr><td>Code 39</td><td class="k">5 for each character, plus 10</td></tr>
+      <tr><td>Codabar</td><td class="k">4 for each character (the text may or may not include its two end characters)</td></tr>
+      <tr><td>Code 128, Code 93, DataBar</td><td>Not counted: these carry stronger built-in checks and are left to the two-band check.</td></tr>
+    </tbody>
+  </table></div>
+  <p>One detail that mattered: when a picture is turned 45° for the diagonal passes, the corners that appear are filled with black, never white. White corners would look like a blank margin beside a code that the region had cut through.</p>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>What a square code must pass</h2>
+  <p>Square codes (QR, Data Matrix, Aztec, PDF417) carry error correction: extra data that lets the reader detect and repair damage, and makes an accidental valid read very unlikely. squint adds one check. It cuts out the patch where the code was reported, with a little margin, and reads that patch alone. The same text must come back. If it does not, the code is not reported by that pass.</p>
+  <p>This also proves the location. rxing sometimes reports a PDF417's position in a turned copy of the picture it made internally, so squint tries the reported position and its three turned versions and keeps the one that reads.</p>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>When two reads disagree</h2>
+  <p>If two passes read different things at the same place, a square code beats a striped one. Any other disagreement drops both, and nothing else is accepted at that place. The full rules are under <a href="how.html#merge">Merge</a>.</p>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>Left out on purpose</h2>
+  <p><b>Telepen is not read.</b> rxing's Telepen reader has arithmetic that overflows on damaged input, and a torn Telepen was one of the codes that came back as a UPC-E. Telepen was never on the list of kinds squint needs, so it is not asked for.</p>
+  <p><b>A crash is a miss.</b> If rxing crashes on an odd picture, that attempt counts as finding nothing, and a fresh reader is used for the next one.</p>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+  <h2>How it is tested</h2>
+  <p>The tests are written by a separate role from the code, from the behaviour promised and not from the code's insides. The ones that guard this rule:</p>
+  <ul>
+    <li><b>Foreign reads.</b> A striped code torn, cut at either end, cut to a middle fragment, joined to half of another, or with a slice of another code's bars attached, at 0°, 45° and 90°, and torn or spliced at seven more angles. Any code cut by the picture's edge. Two codes touching with no margin. Each must give the drawn value or nothing.</li>
+    <li><b>Negatives.</b> Blank pictures, noise, clutter, rows that look like text, stripes and gratings must give nothing.</li>
+    <li><b>Round trips.</b> Thirteen kinds of code drawn and read back with the exact text.</li>
+  </ul>
+  <p>Not covered: DataBar, DataBar Expanded, Micro QR, rMQR and MaxiCode are asked for but have no tests, because there is nothing to draw them with. And no test uses a photograph yet. <code>squint file --report</code> exits with code 2 the moment a real capture decodes to a value that is not in its hand-written expected file; see <a href="record.html#grading">Grading</a>.</p>
+</div>
+</section>
+</main>
+
+<footer><div class="wrap">squint docs. Sources in docs/src; <code>make site</code> assembles them and <code>squint serve</code> carries them at <code>/docs/</code>. The code is the authority: where a page and the source disagree, the page is wrong.</div></footer>
+</body>
+</html>

@@ -61,8 +61,33 @@ pub fn encode_png(image: &RgbImage) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
+/// Runs the given passes on separate threads, results in the order given.
+fn run_passes(
+    frame: GrayFrame<'_>,
+    passes: &[Variant],
+    opts: &DecodeOptions,
+) -> Vec<Vec<Detection>> {
+    thread::scope(|scope| {
+        let handles: Vec<_> = passes
+            .iter()
+            .map(|&v| scope.spawn(move || squint_core::decode_variant(frame, v, opts)))
+            .collect();
+        handles
+            .into_iter()
+            // A panicking pass contributes nothing rather than taking the
+            // scan down.
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
+}
+
 /// Decodes a grayscale image, running the passes on separate threads.
 /// Returns the symbols and the wall-clock decode time in milliseconds.
+///
+/// `Mode::Fallback` does what the core's own `decode` does (the primary
+/// passes, then the rest only if those found nothing), but each stage in
+/// parallel: one after another, a full-resolution frame with nothing readable
+/// in view takes seconds, and that is the live view's usual case.
 pub fn decode_gray(gray: &GrayImage, mode: Mode) -> (Vec<Symbol>, u64) {
     let started = Instant::now();
     let opts = DecodeOptions {
@@ -72,26 +97,24 @@ pub fn decode_gray(gray: &GrayImage, mode: Mode) -> (Vec<Symbol>, u64) {
     let Ok(frame) = GrayFrame::new(gray.as_raw(), gray.width(), gray.height()) else {
         return (Vec::new(), 0);
     };
-    let symbols = match mode {
-        Mode::Fallback => squint_core::decode(frame, &opts),
-        Mode::Exhaustive => {
-            let opts = &opts;
-            let passes: Vec<Vec<Detection>> = thread::scope(|scope| {
-                let handles: Vec<_> = Variant::ALL
+    let passes = match mode {
+        Mode::Exhaustive => run_passes(frame, &Variant::ALL, &opts),
+        Mode::Fallback => {
+            let mut found = run_passes(frame, &Variant::PRIMARY, &opts);
+            if found.iter().all(Vec::is_empty) {
+                let rest: Vec<Variant> = Variant::ALL
                     .into_iter()
-                    .map(|v| scope.spawn(move || squint_core::decode_variant(frame, v, opts)))
+                    .filter(|v| !Variant::PRIMARY.contains(v))
                     .collect();
-                handles
-                    .into_iter()
-                    // A panicking pass contributes nothing rather than
-                    // taking the scan down.
-                    .map(|h| h.join().unwrap_or_default())
-                    .collect()
-            });
-            squint_core::merge(passes)
+                found.extend(run_passes(frame, &rest, &opts));
+            }
+            found
         }
     };
-    (symbols, started.elapsed().as_millis() as u64)
+    (
+        squint_core::merge(passes),
+        started.elapsed().as_millis() as u64,
+    )
 }
 
 pub fn to_gray(image: &RgbImage) -> GrayImage {

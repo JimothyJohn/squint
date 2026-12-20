@@ -65,3 +65,11 @@ Spec: `docs/parse.md`. Exact or absent: text that breaks a syntax gives `None`, 
 | Refusals | unknown routes, `GET /api/scan`, other methods | 4xx, nothing recorded | `serve.rs` |
 | Concurrent scans | several `POST /api/scan` at once | One whole record per press, no torn lines | `serve.rs` |
 | Watch in the UI | `squint serve --watch` | A record when a new code set is stable | not tested separately (covered by `watch`) |
+| Docs link | `GET /`, the "How it works" button | The main page links to `/docs/` | `docs_site.rs` |
+| Docs site | `GET /docs/`, `GET /docs/index.html`; `GET /docs` | The same 200 HTML page for both; `/docs` redirects (3xx) to `/docs/` | `docs_site.rs` |
+| Docs pages and assets | `GET /docs/<name>.html` for index, how, exact, use, record, embedded, measured, glossary; `/docs/assets/site.css`, `/docs/assets/label.jpg` | 200 text/html for each page; text/css; image/jpeg that decodes as a JPEG; byte for byte the committed `docs/` files | `docs_site.rs` |
+| Docs navbar | any docs page | The same navbar on every page, linking all eight; exactly the page's own entry carries `aria-current="page"` | `docs_site.rs` |
+| Docs links | every `href`/`src` in every page, and `url()` in the stylesheet | Every relative link, stylesheet and image is served; every `#fragment` names an id in its target page | `docs_site.rs` |
+| Docs confinement | unknown names, `/docs/src/…`, files beside the server, traversal (`..`, encoded, double-encoded, overlong UTF-8, absolute, backslash, NUL) | 404, never a repo or local file | `docs_site.rs` |
+| Docs methods | POST, PUT, DELETE, PATCH on `/docs`, `/docs/`, pages and assets | 4xx | `docs_site.rs` |
+| Docs up to date | `scripts/site.sh --check` (`make site-check`, part of `make lint`) | Exit 0 on the committed pages; non-zero when a `docs/src/*.html` changed without `make site`, when an assembled page is hand-edited or missing; never writes files | `docs_site.rs` (on a temp copy of `docs/` and `scripts/`) |

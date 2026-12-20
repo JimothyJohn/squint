@@ -478,8 +478,13 @@ pub fn http(port: u16, method: &str, path: &str, body: &[u8]) -> Response {
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
-    s.write_all(req.as_bytes()).expect("write request");
-    s.write_all(body).expect("write body");
+    // Head and body in one write, as clients send small requests. Written
+    // separately, a body that arrives after the server has answered from the
+    // headers and closed draws a TCP reset, which can discard the response
+    // (seen on refused methods; reported, not asserted here).
+    let mut msg = req.into_bytes();
+    msg.extend_from_slice(body);
+    s.write_all(&msg).expect("write request");
     let mut raw = Vec::new();
     s.read_to_end(&mut raw).expect("read response");
     parse_response(&raw)

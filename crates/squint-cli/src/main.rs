@@ -4,6 +4,7 @@ mod parse;
 mod record;
 mod report;
 mod serve;
+mod site;
 mod source;
 mod watch;
 

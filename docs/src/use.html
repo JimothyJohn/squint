@@ -1,0 +1,97 @@
+title: Using it
+eyebrow: The tool · crates/squint-cli
+h1: Put it under the lens, open the page, press Scan
+lede: The web page is the main way in: it shows what the camera sees from any laptop on the same network. The same things can be done from the command line.
+---
+<section id="bench">
+<div class="wrap">
+  <h2>The bench</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Thing</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td>Camera</td><td>A USB microscope (it names itself <code>VMS700B</code>), looking straight down, camera number 0 on the Mac Studio. It delivers 3200 × 1800 frames. Two webcams are also attached (numbers 1 and 2) and are not used.</td></tr>
+      <tr><td>Computer</td><td>The Mac Studio. squint runs there; you look at it from somewhere else.</td></tr>
+      <tr><td>Second camera</td><td>The small camera board is mounted over the same spot at roughly 45°, for the later phase. squint does not use it yet.</td></tr>
+      <tr><td>Lighting</td><td>Whatever the bench has. Nothing in squint adjusts for lighting beyond the <a href="how.html#passes">passes</a>.</td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section id="start">
+<div class="wrap">
+  <h2>Starting it</h2>
+  <p>macOS only lets a program use a camera if it was started from the Mac's own desktop session. A program started over SSH is refused with no prompt. So squint's web page runs as a background service in the desktop session, which can be started over SSH as long as someone is logged in at the Mac:</p>
+<pre>make agent-start     # builds, starts the service, prints the address to open
+make agent-status    # is it running?
+make agent-logs      # follow its log
+make agent-stop      # stop it and remove it</pre>
+  <p>The first start raises the camera permission prompt on the Mac's own display. After a rebuild, run <code>make agent-start</code> again to pick up the new program. The service does not restart itself after a crash or a reboot.</p>
+  <p>Sitting at the Mac itself, <code>make serve</code> runs the same thing in the foreground.</p>
+  <p><b>There is no login.</b> Anyone who can reach the address can see the camera and press Scan. It is a tool for a trusted local network and must never be exposed beyond one.</p>
+</div>
+</section>
+
+<section id="page">
+<div class="wrap">
+  <h2>The web page</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Live view</td><td>The camera, about eight frames a second, shrunk to 1280 pixels wide. A box with the kind of code and its text is drawn over every code squint can currently read.</td></tr>
+      <tr><td>In view</td><td>The same codes as a list, with the pass that found each.</td></tr>
+      <tr><td><b>Scan</b></td><td>Takes a fresh full-size frame, runs every pass on it, adds one record to the log, saves the frame, and shows the record.</td></tr>
+      <tr><td>Log</td><td>The most recent records. Click one to see the frame it came from.</td></tr>
+      <tr><td>Frame PNG</td><td>Downloads the current full-size frame.</td></tr>
+      <tr><td>scans.jsonl</td><td>Downloads the whole log.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The live boxes and Scan do not do the same amount of work. The boxes take a short path so they can keep up; Scan runs everything. A code can be missing from the live boxes and still be found by Scan. The reverse should not happen.</p>
+  <p>Not on the page: focus, exposure and gain. They are set on the microscope itself.</p>
+  <p>Only one part of the program ever opens the camera. The live view, Scan and the continuous mode all take their frames from it.</p>
+</div>
+</section>
+
+<section id="misses">
+<div class="wrap">
+  <h2>When a code will not read</h2>
+  <p>squint leaves out anything it is not sure of, so a miss is the normal failure. The usual causes:</p>
+  <ol>
+    <li><b>Too small.</b> The thinnest bar of a striped code needs to cover about 2 pixels or more. Move closer or zoom in until the code fills more of the view.</li>
+    <li><b>Out of focus.</b> A little blur is enough to lose a striped code: on rendered tests a 2-pixel blur lost every one whose thinnest bar was 3 pixels. Square codes tolerate more.</li>
+    <li><b>Turned to an awkward angle.</b> Upright, sideways, upside down and 45° all read. In between, around 20°, striped codes do not. Turn the object.</li>
+    <li><b>Cut off.</b> A code touching the edge of the view, or with no blank margin around it, is refused on purpose.</li>
+    <li><b>Damaged.</b> A torn or scratched striped code is refused on purpose. That is the rule on <a href="exact.html">No wrong reads</a>.</li>
+  </ol>
+  <p>If a code that looks clean and large still will not read, download the frame with <b>Frame PNG</b> and keep it: a real capture that fails is exactly what the test set needs.</p>
+</div>
+</section>
+
+<section id="commands">
+<div class="wrap">
+  <h2>The commands</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td class="k">squint devices</td><td>Lists the cameras with their numbers.</td></tr>
+      <tr><td class="k">squint snap -o frame.png</td><td>Saves one full-size frame.</td></tr>
+      <tr><td class="k">squint scan --out scans.jsonl</td><td>Takes a frame, reads it, adds one record to the log. <code>--save-images dir/</code> keeps the frame.</td></tr>
+      <tr><td class="k">squint file a.png b.png</td><td>Reads stored pictures, no camera. Prints one record each. <code>--report</code> prints read rates and times instead.</td></tr>
+      <tr><td class="k">squint watch --out scans.jsonl</td><td>Runs continuously and adds a record whenever a new set of codes has settled in view.</td></tr>
+      <tr><td class="k">squint serve --port 8080</td><td>The web page. <code>--watch</code> adds the continuous mode to it.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The camera commands take <code>--device N</code> to pick a camera, or <code>--image file.png</code> to use a stored picture as if it were the camera. The stored-picture feed is how the page and the reader are worked on where no camera can be reached, and it is what the tests use.</p>
+
+  <h3>What it writes</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Where</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td class="k">scans/scans.jsonl</td><td>The log the background service adds to. One record per line.</td></tr>
+      <tr><td class="k">scans/frames/</td><td>The frame behind each record, named by the record's id.</td></tr>
+      <tr><td class="k">~/Library/Logs/squint-serve.log</td><td>The service's own messages.</td></tr>
+    </tbody>
+  </table></div>
+  <p>None of these are in the repository.</p>
+</div>
+</section>
