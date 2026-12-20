@@ -1,0 +1,38 @@
+[package]
+name = "xiao-s3"
+description = "Capture-only camera view for the XIAO ESP32-S3 Sense (troubleshooting aid, no decoding)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.82"
+
+# Not a member of the root workspace (different target, esp toolchain). The
+# empty table makes this directory its own workspace root so cargo never
+# looks upward at the host workspace.
+[workspace]
+
+[[bin]]
+name = "xiao-s3"
+harness = false
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+# Wi-Fi, HTTP server and the sys bindings (esp-idf-svc re-exports esp-idf-sys).
+esp-idf-svc = "=0.54.2"
+
+[build-dependencies]
+embuild = "=0.33.7"
+
+# Camera driver: Espressif's esp32-camera IDF component, fetched by the IDF
+# component manager at build time. Bindings land in `esp_idf_svc::sys::camera`.
+[package.metadata.esp-idf-sys]
+esp_idf_version = "v5.5.7"
+extra_components = [
+  { remote_component = { name = "espressif/esp32-camera", version = "=2.1.9" }, bindings_header = "src/bindings.h", bindings_module = "camera" },
+]

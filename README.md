@@ -72,6 +72,53 @@ it beyond the local network.**
 One capture thread owns the camera; the stream, the Scan button and `--watch`
 all read from it.
 
+## ESP32-S3 capture view (placement and focus aid)
+
+`firmware/xiao-s3/` is a capture-only firmware for the Seeed XIAO ESP32-S3
+Sense: it shows what the board's camera sees, for aiming and focusing it. It
+does no decoding. It is not a member of the root workspace (own target, own
+`Cargo.lock`); `cargo build`, `make lint` and `make test` ignore it. The
+sensor is read at runtime (OV2640 reports pid 0x26, OV3660 0x3660) and frames
+are UXGA (1600x1200) JPEG.
+
+Prerequisites: the `esp` rustup toolchain, `~/export-esp.sh`, `espflash`, and
+`ldproxy`, installed locally (not into `~/.cargo/bin`):
+
+```
+cargo install --locked --version 0.3.5 --root scratch/tools ldproxy
+```
+
+`make esp-flash` uses `ldproxy` from `PATH` first, else `$(ESP_TOOLS)/bin`
+(default `scratch/tools`), and says so if it is in neither. The first build
+downloads ESP-IDF v5.5.7 and its toolchain into `firmware/xiao-s3/.embuild/`.
+
+```
+make esp-flash                       # build + flash; ESP_PORT=/dev/cu.usbmodem83201 by default
+make esp-frame OUT=scratch/esp/f.jpg # one JPEG over USB serial (works over SSH)
+make esp-view                        # a page of the newest frame at http://<this-mac>:8091/ (Ctrl-C stops)
+```
+
+`make esp-view` keeps the serial port open and serves the newest frame on the
+LAN (`/`, `/frame.jpg`, `/status`), for watching the camera from a laptop
+while it is moved. Only one program can hold the serial port: stop the view
+before `make esp-frame` or `make esp-flash`. Like the web UI it has no auth
+and is for the local network only.
+
+Without Wi-Fi credentials the board streams a frame about every half second
+over USB serial and `scripts/esp-frame.py` (stdlib only) saves one. Opening the
+port resets the board, so the first frame takes a few seconds.
+
+Wi-Fi viewer: copy `firmware/xiao-s3/cfg.toml.example` to `cfg.toml` (gitignored),
+fill in `wifi_ssid` and `wifi_psk` (or set `SQUINT_WIFI_SSID` / `SQUINT_WIFI_PSK`),
+then `make esp-flash`. The credentials are compiled into the binary, so do not
+share the `.bin`. The board then prints `http://<ip>/` on the serial console
+every 5 s and serves `/`, `/frame.jpg` and `/stream.mjpg`. In Wi-Fi mode it
+does not send serial frames.
+
+Stop or replace it: there is no service to stop; the board runs it on power.
+Reflash with `make esp-flash`, or restore another image with
+`espflash write-bin 0x0 <full-8MB-image.bin> --port /dev/cu.usbmodem83201`.
+
 ## Docs site
 
 `docs/` holds a small site that explains what squint is, how it reads, why a
