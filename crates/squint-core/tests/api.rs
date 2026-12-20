@@ -381,13 +381,31 @@ fn every_pass_reports_frame_coordinates() {
     assert!(errs.is_empty(), "{}", errs.join("\n"));
 }
 
-/// The same on the scene tilted by 12°, between the fixed rotations, where
+/// The symbologies whose reads a tilted scene can promise (README "How
+/// decoding works" steps 2 and 4: of 1D codes only Code128 and Code93 are
+/// taken from `deskew`), laid out like `scene`.
+fn tilt_scene() -> (GrayImage, Vec<(&'static str, [u32; 4])>) {
+    let names = ["Code128", "QR", "Code93", "DataMatrix", "PDF417", "Aztec"];
+    let mut img = canvas(1600, 1000, 240);
+    let mut drawn = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        let c = case(n);
+        let sym = render_case(&c, 3);
+        let (x, y) = (60 + (i as u32 % 2) * 800, 40 + (i as u32 / 2) * 310);
+        paste(&mut img, &sym, x, y);
+        let r = ink_rect(&sym);
+        drawn.push((c.name, [r[0] + x, r[1] + y, r[2], r[3]]));
+    }
+    (img, drawn)
+}
+
+/// The same on a scene tilted by 12°, between the fixed rotations, where
 /// `deskew` turns a region level: every detection from every pass sits on the
 /// symbol it names in the tilted frame, and `deskew` does find some.
 #[test]
 fn every_pass_reports_frame_coordinates_on_a_tilted_scene() {
     let deg = 12.0;
-    let (img, drawn) = scene();
+    let (img, drawn) = tilt_scene();
     let tilted = rotate(&img, deg, 240);
     // Each symbol's ink in the tilted frame: draw it alone, turn it the same way.
     let ink_in_tilted: Vec<(&str, [u32; 4])> = drawn

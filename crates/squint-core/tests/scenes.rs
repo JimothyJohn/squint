@@ -428,9 +428,28 @@ fn code128_tilted_between_the_rotation_passes_decodes_exactly() {
 }
 
 #[test]
-fn code39_tilted_between_the_rotation_passes_decodes_exactly() {
-    let (img, drawn) = lone_code(case("Code39"));
-    judge_tilts("Code39 tilted", &img, &drawn, 3, &SMALL_TILTS);
+fn code93_tilted_between_the_rotation_passes_decodes_exactly() {
+    let (img, drawn) = lone_code(case("Code93"));
+    judge_tilts("Code93 tilted", &img, &drawn, 3, &SMALL_TILTS);
+}
+
+/// README "How decoding works" steps 2 and 4: of 1D codes only Code128 and
+/// Code93 are read tilted between the passes; Code39 is held to the older
+/// rules, so a tilted one may be missed (and at ±5° it reads with the box the
+/// older rules give). It must still never read as anything but itself.
+#[test]
+fn code39_tilted_between_the_rotation_passes_reports_drawn_value_or_nothing() {
+    let c = case("Code39");
+    let (img, _) = lone_code(c);
+    let mut errs = Vec::new();
+    for deg in SMALL_TILTS {
+        for s in run(&rotate(&img, deg, 240)) {
+            if !(s.symbology == c.name && c.accept.contains(&s.text.as_str())) {
+                errs.push(format!("Code39 tilted {deg}°: WRONG VALUE {s:?}"));
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
 }
 
 /// Text printed on a label around and over a 1D code. Spans are fractions of
@@ -454,6 +473,17 @@ struct Print {
     /// before the bars at their foot, a mark well past the end.
     rest_of_label: bool,
 }
+
+/// Nothing printed: the base the scenes below build on.
+const NO_PRINT: Print = Print {
+    top: &[],
+    bottom: &[],
+    cover: 0,
+    left: None,
+    right: None,
+    side_full_height: false,
+    rest_of_label: false,
+};
 
 /// `bars` (bars only, no quiet zone) on a white label with `p` printed on it,
 /// the label on a `ground` canvas. Returns the scene and the bars' rectangle
@@ -570,8 +600,8 @@ fn printed_label(
 /// Level Code128 with `variants` printed on its label, 36 modules tall (the
 /// real label's shape: about 250 px of bars at 7 px a module), at 3 px a
 /// module and at the real label's 7.
-fn level_print_scenes(tag: &str, variants: &[(&str, Print)]) {
-    let c = case("Code128");
+fn level_print_scenes(name: &str, tag: &str, variants: &[(&str, Print)]) {
+    let c = case(name);
     let mut errs = Vec::new();
     for module in [3, 7] {
         let bars = crop_to_bars(&render(c.format, c.encode, module, 36, 0));
@@ -599,103 +629,115 @@ fn level_print_scenes(tag: &str, variants: &[(&str, Print)]) {
 /// through it crosses every bar and both quiet zones.
 #[test]
 fn code128_with_print_over_the_bars_decodes_exactly() {
-    level_print_scenes(
-        "Code128 with print over the bars",
-        &[
-            (
-                "text over the top third",
-                Print {
-                    top: &[(0.0, 0.75)],
-                    cover: 12,
-                    ..Print::default()
-                },
-            ),
-            (
-                "text over the bottom third",
-                Print {
-                    bottom: &[(0.4, 1.0)],
-                    cover: 12,
-                    ..Print::default()
-                },
-            ),
-            (
-                "text under the bars, overlapping their foot",
-                Print {
-                    bottom: &[(0.4, 1.0)],
-                    cover: 5,
-                    ..Print::default()
-                },
-            ),
-            (
-                "text over the top and bottom thirds",
-                Print {
-                    top: &[(0.0, 0.75)],
-                    bottom: &[(0.4, 1.0)],
-                    cover: 12,
-                    ..Print::default()
-                },
-            ),
-            (
-                "text over the top and bottom thirds, running ten modules past both ends",
-                Print {
-                    top: &[(-0.05, 0.75)],
-                    bottom: &[(0.4, 1.05)],
-                    cover: 12,
-                    ..Print::default()
-                },
-            ),
-        ],
-    );
+    level_print_scenes("Code128", "Code128 with print over the bars", &PRINT_OVER);
 }
+
+#[test]
+fn code93_with_print_over_the_bars_decodes_exactly() {
+    level_print_scenes("Code93", "Code93 with print over the bars", &PRINT_OVER);
+}
+
+/// Text over the top third, over and under the bottom third, both, and both
+/// running ten modules past the ends.
+const PRINT_OVER: [(&str, Print); 5] = [
+    (
+        "text over the top third",
+        Print {
+            top: &[(0.0, 0.75)],
+            cover: 12,
+            ..NO_PRINT
+        },
+    ),
+    (
+        "text over the bottom third",
+        Print {
+            bottom: &[(0.4, 1.0)],
+            cover: 12,
+            ..NO_PRINT
+        },
+    ),
+    (
+        "text under the bars, overlapping their foot",
+        Print {
+            bottom: &[(0.4, 1.0)],
+            cover: 5,
+            ..NO_PRINT
+        },
+    ),
+    (
+        "text over the top and bottom thirds",
+        Print {
+            top: &[(0.0, 0.75)],
+            bottom: &[(0.4, 1.0)],
+            cover: 12,
+            ..NO_PRINT
+        },
+    ),
+    (
+        "text over the top and bottom thirds, running ten modules past both ends",
+        Print {
+            top: &[(-0.05, 0.75)],
+            bottom: &[(0.4, 1.05)],
+            cover: 12,
+            ..NO_PRINT
+        },
+    ),
+];
 
 /// Level Code128 with a printed word ten modules (the symbology's minimum
 /// quiet zone) or twelve before or after the bars, more text and blocks
 /// beyond it.
 #[test]
 fn code128_with_text_ten_modules_from_the_bars_decodes_exactly() {
-    level_print_scenes(
-        "Code128 with text beside it",
-        &[
-            (
-                "a word 10 modules before the first bar",
-                Print {
-                    left: Some(10),
-                    ..Print::default()
-                },
-            ),
-            (
-                "a word 12 modules before the first bar",
-                Print {
-                    left: Some(12),
-                    ..Print::default()
-                },
-            ),
-            (
-                "a word 10 modules after the last bar",
-                Print {
-                    right: Some(10),
-                    ..Print::default()
-                },
-            ),
-            (
-                "words 10 modules before and after",
-                Print {
-                    left: Some(10),
-                    right: Some(10),
-                    ..Print::default()
-                },
-            ),
-            (
-                "three lines of text, the bars' full height, 10 modules before",
-                Print {
-                    left: Some(10),
-                    side_full_height: true,
-                    ..Print::default()
-                },
-            ),
-        ],
-    );
+    level_print_scenes("Code128", "Code128 with text beside it", &TEXT_BESIDE);
 }
+
+#[test]
+fn code93_with_text_ten_modules_from_the_bars_decodes_exactly() {
+    level_print_scenes("Code93", "Code93 with text beside it", &TEXT_BESIDE);
+}
+
+/// A word 10 or 12 modules before or after the bars, both sides, and three
+/// lines of it the bars' full height.
+const TEXT_BESIDE: [(&str, Print); 5] = [
+    (
+        "a word 10 modules before the first bar",
+        Print {
+            left: Some(10),
+            ..NO_PRINT
+        },
+    ),
+    (
+        "a word 12 modules before the first bar",
+        Print {
+            left: Some(12),
+            ..NO_PRINT
+        },
+    ),
+    (
+        "a word 10 modules after the last bar",
+        Print {
+            right: Some(10),
+            ..NO_PRINT
+        },
+    ),
+    (
+        "words 10 modules before and after",
+        Print {
+            left: Some(10),
+            right: Some(10),
+            ..NO_PRINT
+        },
+    ),
+    (
+        "three lines of text, the bars' full height, 10 modules before",
+        Print {
+            left: Some(10),
+            side_full_height: true,
+            ..NO_PRINT
+        },
+    ),
+];
 
 const REAL_SERIAL: Case = Case {
     format: rxing::BarcodeFormat::CODE_128,
@@ -718,7 +760,7 @@ fn real_like_label() -> (GrayImage, [u32; 4]) {
         cover: 11,
         left: Some(10),
         rest_of_label: true,
-        ..Print::default()
+        ..NO_PRINT
     };
     let (mut img, ink) = printed_label(&bars, 7, p, 90, 900);
     let mut rng = Rng::new(901);
@@ -795,4 +837,53 @@ fn harness_real_like_label_is_readable_between_the_print() {
     )
     .expect("rxing reads the clear band");
     assert_eq!(r.getText(), REAL_SERIAL.encode);
+}
+
+/// EAN-13, EAN-8 and UPC-A, 40 modules tall at 3 px a module, with a 3-module
+/// bar or a printed word 8, 9 or 10 modules before or after the bars: decoded
+/// exactly, once. `dev` before the tilted-label change read every one of
+/// these (a bar from 8 modules, a word from 4; measured 2026-12-20), and the
+/// change keeps those symbologies on dev's rules.
+#[test]
+fn ean_and_upc_with_a_bar_or_word_eight_to_ten_modules_away_decode_exactly() {
+    use rxing::BarcodeFormat as F;
+    let m = 3;
+    let mut errs = Vec::new();
+    for (fmt, name, text) in [
+        (F::EAN_13, "EAN13", "4006381333931"),
+        (F::EAN_8, "EAN8", "96385074"),
+        (F::UPC_A, "UPCA", "036000291452"),
+    ] {
+        let bars = draw_modules(&modules(fmt, text), m, 40 * m);
+        for kind in ["bar", "word"] {
+            let obstacle = if kind == "bar" {
+                draw_modules(&[true, true, true], m, 40 * m)
+            } else {
+                text_line(3, 13 * m, 77)
+            };
+            let oy = ((bars.height() - obstacle.height()) / 2) as i64;
+            for before in [true, false] {
+                for d in [8u32, 9, 10] {
+                    let w = obstacle.width() + d * m + bars.width();
+                    let mut row = GrayImage::from_pixel(w, bars.height(), image::Luma([255]));
+                    if before {
+                        overprint(&mut row, &obstacle, 0, oy);
+                        paste(&mut row, &bars, obstacle.width() + d * m, 0);
+                    } else {
+                        paste(&mut row, &bars, 0, 0);
+                        overprint(&mut row, &obstacle, (bars.width() + d * m) as i64, oy);
+                    }
+                    let got = run(&on_label(&row, 20 * m));
+                    let ok = got.len() == 1 && got[0].symbology == name && got[0].text == text;
+                    if !ok {
+                        errs.push(format!(
+                            "{name} with a {kind} {d} modules {}: expected exactly {name} {text:?}, got {got:?}",
+                            if before { "before it" } else { "after it" }
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(errs.is_empty(), "{}", errs.join("\n"));
 }

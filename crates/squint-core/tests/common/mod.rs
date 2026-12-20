@@ -429,3 +429,48 @@ pub fn grow(r: [u32; 4], by: u32) -> [u32; 4] {
         r[3] + 2 * by,
     ]
 }
+
+/// The modules of a 1D code from its first bar to its last, `true` dark, as
+/// the encoder draws them (no quiet zone).
+pub fn modules(format: BarcodeFormat, text: &str) -> Vec<bool> {
+    let m = MultiFormatWriter
+        .encode(text, &format, 1, 1)
+        .unwrap_or_else(|e| panic!("encode {format:?} {text:?}: {e:?}"));
+    let row: Vec<bool> = (0..m.width()).map(|x| m.get(x, 0)).collect();
+    let first = row.iter().position(|&d| d).expect("a 1D code has bars");
+    let last = row.iter().rposition(|&d| d).expect("a 1D code has bars");
+    row[first..=last].to_vec()
+}
+
+/// `seq` drawn at `module` px a module, `height` px high, white ground, no
+/// quiet zone.
+pub fn draw_modules(seq: &[bool], module: u32, height: u32) -> GrayImage {
+    GrayImage::from_fn(seq.len() as u32 * module, height, |x, _| {
+        Luma([if seq[(x / module) as usize] { 0 } else { 255 }])
+    })
+}
+
+/// `img` on white with `quiet` px of quiet zone all round, on a light
+/// canvas with a 60 px border.
+pub fn on_label(img: &GrayImage, quiet: u32) -> GrayImage {
+    let mut white = GrayImage::from_pixel(
+        img.width() + 2 * quiet,
+        img.height() + 2 * quiet,
+        Luma([255]),
+    );
+    paste(&mut white, img, quiet, quiet);
+    let mut out = canvas(white.width() + 120, white.height() + 120, 240);
+    paste(&mut out, &white, 60, 60);
+    out
+}
+
+/// The GS1 mod-10 check digit for `digits` (the data digits, without it).
+pub fn gs1_check(digits: &str) -> char {
+    let sum: u32 = digits
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(i, b)| (b - b'0') as u32 * if i % 2 == 0 { 3 } else { 1 })
+        .sum();
+    char::from(b'0' + ((10 - sum % 10) % 10) as u8)
+}

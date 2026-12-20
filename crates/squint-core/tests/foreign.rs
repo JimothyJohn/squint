@@ -1030,3 +1030,287 @@ fn two_d_codes_at_small_tilts_report_only_their_own_value() {
     }
     finish(errs);
 }
+
+// --- Round 3: the reviewer's scenes (2026-12-20) ---
+//
+// Scenes from a fuzzing review of the tilted-label change, given in modules
+// from the first bar. Each read a value on the branch before the lenient
+// rules were limited to Code128 and Code93; each must give the drawn value(s)
+// or nothing.
+
+/// `seq` drawn `rows` modules tall at `module` px, on white with a
+/// 25-module quiet zone, on a light canvas. Returns the scene and the bars'
+/// top-left corner in it.
+fn draw_scene(seq: &[bool], module: u32, rows: u32) -> (GrayImage, (i64, i64)) {
+    let q = 25 * module;
+    let img = on_label(&draw_modules(seq, module, rows * module), q);
+    (img, ((60 + q) as i64, (60 + q) as i64))
+}
+
+/// Index of the first module of the `n`th bar (0-based) of `seq`.
+fn bar_start(seq: &[bool], n: usize) -> usize {
+    let mut seen = 0;
+    for i in 0..seq.len() {
+        if seq[i] && (i == 0 || !seq[i - 1]) {
+            if seen == n {
+                return i;
+            }
+            seen += 1;
+        }
+    }
+    panic!("fewer than {} bars", n + 1)
+}
+
+/// Code128 `712333` (68 modules) cut to modules 0..57, its stop pattern
+/// lost, then 10 white modules and a Code39 `O6/G18AE` less its first three
+/// bars, or 8 white modules and a 3-module bar; 40 modules tall, 2, 3 and 4
+/// px a module, level. Neither code is drawn whole, so nothing may be read
+/// that the cut Code128 does not give on its own: the neighbour adds no
+/// value. (The cut code alone reads as Codabar `-5` here, on `dev` as on this
+/// branch: docs/test-targets.md "Known wrong reads", first row. That read is
+/// known and not fixed by this change, so it is not asserted against.)
+#[test]
+fn reviewer_cut_code128_beside_a_neighbour_adds_no_value() {
+    use rxing::BarcodeFormat as F;
+    let a = modules(F::CODE_128, "712333");
+    assert_eq!(a.len(), 68, "Code128 712333 is 68 modules");
+    let b = modules(F::CODE_39, "O6/G18AE");
+    let mut with_code39: Vec<bool> = a[..57].to_vec();
+    with_code39.extend([false; 10]);
+    with_code39.extend(&b[bar_start(&b, 3)..]);
+    let mut with_bar: Vec<bool> = a[..57].to_vec();
+    with_bar.extend([false; 8]);
+    with_bar.extend([true; 3]);
+    let mut errs = Vec::new();
+    for module in [2, 3, 4] {
+        let (alone, _) = draw_scene(&a[..57], module, 40);
+        let f = GrayFrame::new(alone.as_raw(), alone.width(), alone.height()).expect("frame");
+        let known: Vec<(String, String)> = decode(f, &DecodeOptions::default())
+            .into_iter()
+            .map(|s| (s.symbology, s.text))
+            .collect();
+        let allowed: Vec<(&str, &str)> = known
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        for (what, seq) in [
+            ("10 modules then Code39 less three bars", &with_code39),
+            ("8 modules then a 3-module bar", &with_bar),
+        ] {
+            let (img, _) = draw_scene(seq, module, 40);
+            let tag = format!(
+                "Code128 712333 cut at 57, {what}, {module} px a module (alone it gives {known:?})"
+            );
+            judge_once(&tag, &img, &allowed, &mut errs);
+        }
+    }
+    finish(errs);
+}
+
+/// Two codes of one symbology joined along a seam that runs from module
+/// `top` at the top row to module `bottom` at the bottom one: A left of it, B
+/// right. The shorter code is padded with white.
+fn seam_splice(
+    a: &[bool],
+    b: &[bool],
+    top: f64,
+    bottom: f64,
+    module: u32,
+    rows: u32,
+) -> Vec<Vec<bool>> {
+    let w = a.len().max(b.len());
+    (0..rows * module)
+        .map(|y| {
+            let t = y as f64 / (rows * module - 1) as f64;
+            let seam = top + (bottom - top) * t;
+            (0..w)
+                .map(|i| {
+                    let src = if (i as f64) < seam { a } else { b };
+                    src.get(i).copied().unwrap_or(false)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Pixel rows (one entry per pixel row, modules across) drawn on a scene like
+/// `draw_scene`.
+fn draw_rows(rows: &[Vec<bool>], module: u32) -> (GrayImage, (i64, i64)) {
+    let w = rows[0].len() as u32 * module;
+    let bars = GrayImage::from_fn(w, rows.len() as u32, |x, y| {
+        Luma([if rows[y as usize][(x / module) as usize] {
+            0
+        } else {
+            255
+        }])
+    });
+    let q = 25 * module;
+    (on_label(&bars, q), ((60 + q) as i64, (60 + q) as i64))
+}
+
+/// Seven-segment text over the top and bottom thirds of bars `w` x `h` px at
+/// `origin`, running ten modules past both ends.
+fn print_thirds(img: &mut GrayImage, origin: (i64, i64), w: u32, h: u32, module: u32, seed: u64) {
+    let gh = h / 3 + 2 * module;
+    let span = w + 20 * module;
+    let n = (span / (gh * 55 / 100 + gh / 4)).max(1);
+    let (x0, y0) = (origin.0 - 10 * module as i64, origin.1);
+    overprint(img, &text_line(n, gh, seed), x0, y0 - 2 * module as i64);
+    overprint(
+        img,
+        &text_line(n, gh, seed + 1),
+        x0,
+        y0 + (h - h / 3) as i64,
+    );
+}
+
+/// Both texts, Codabar also without its start/stop characters.
+fn both(
+    name: &'static str,
+    ta: &'static str,
+    tb: &'static str,
+) -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![(name, ta), (name, tb)];
+    if name == "Codabar" {
+        v.push((name, &ta[1..ta.len() - 1]));
+        v.push((name, &tb[1..tb.len() - 1]));
+    }
+    v
+}
+
+/// (format, name, A, B, seam top, seam bottom, rows, px a module, print, angles)
+type ReviewerSplice = (
+    rxing::BarcodeFormat,
+    &'static str,
+    &'static str,
+    &'static str,
+    f64,
+    f64,
+    u32,
+    u32,
+    bool,
+    &'static [f64],
+);
+
+/// The reviewer's diagonal splices: ITF and Code39 with text over the top and
+/// bottom thirds running past both ends (level), Codabar and ITF without
+/// print at small tilts (both signs). Only A or B may come back.
+#[test]
+fn reviewer_diagonal_splices_never_report_a_mixture() {
+    use rxing::BarcodeFormat as F;
+    let cases: [ReviewerSplice; 4] = [
+        (
+            F::ITF,
+            "ITF",
+            "619476",
+            "640435",
+            58.0,
+            15.0,
+            32,
+            3,
+            true,
+            &[0.0],
+        ),
+        (
+            F::CODE_39,
+            "Code39",
+            "AOX5.4P2L",
+            "N+8H7GFY ",
+            115.0,
+            72.0,
+            49,
+            2,
+            true,
+            &[0.0],
+        ),
+        (
+            F::CODABAR,
+            "Codabar",
+            "C33669:C",
+            "D49/445D",
+            16.0,
+            71.0,
+            47,
+            3,
+            false,
+            &[5.0, -5.0],
+        ),
+        (
+            F::ITF,
+            "ITF",
+            "070319490395832210",
+            "375643624081300482",
+            156.0,
+            142.0,
+            38,
+            2,
+            false,
+            &[9.0, -9.0],
+        ),
+    ];
+    let mut errs = Vec::new();
+    for (fmt, name, ta, tb, top, bottom, rows, module, print, angles) in cases {
+        let rows_px = seam_splice(
+            &modules(fmt, ta),
+            &modules(fmt, tb),
+            top,
+            bottom,
+            module,
+            rows,
+        );
+        let (mut img, origin) = draw_rows(&rows_px, module);
+        if print {
+            let w = rows_px[0].len() as u32 * module;
+            print_thirds(&mut img, origin, w, rows * module, module, 2026);
+        }
+        for &deg in angles {
+            let scene = if deg == 0.0 {
+                img.clone()
+            } else {
+                rotate(&img, deg, 240)
+            };
+            let tag = format!(
+                "{name} {ta}/{tb} seam {top}->{bottom}, {rows} modules tall, {module} px{} at {deg}°",
+                if print { ", print over the thirds" } else { "" }
+            );
+            judge_once(&tag, &scene, &both(name, ta, tb), &mut errs);
+        }
+    }
+    finish(errs);
+}
+
+/// The reviewer's torn ITF: `939859939649418662` with modules 100..108 and
+/// 171..180 whited out, 45 modules tall, 4 px a module, level and at ±9°.
+/// The code is 171 modules, so the second tear lies past its end if counted
+/// from the first bar: both readings are drawn, counted from the first bar
+/// (clipped to the code) and from the encoder's 10-module margin.
+#[test]
+fn reviewer_torn_itf_reports_drawn_value_or_nothing() {
+    use rxing::BarcodeFormat as F;
+    let text = "939859939649418662";
+    let mut errs = Vec::new();
+    for (origin, offset) in [("the first bar", 0usize), ("a 10-module margin", 10)] {
+        let mut seq = modules(F::ITF, text);
+        for i in (100..108).chain(171..180) {
+            if let Some(m) = (i as usize)
+                .checked_sub(offset)
+                .and_then(|j| seq.get_mut(j))
+            {
+                *m = false;
+            }
+        }
+        let (img, _) = draw_scene(&seq, 4, 45);
+        for deg in [0.0, -9.0, 9.0] {
+            let scene = if deg == 0.0 {
+                img.clone()
+            } else {
+                rotate(&img, deg, 240)
+            };
+            let tag = format!(
+                "ITF {text} torn at modules 100..108 and 171..180 counted from {origin}, at {deg}°"
+            );
+            judge_once(&tag, &scene, &[("ITF", text)], &mut errs);
+        }
+    }
+    finish(errs);
+}
