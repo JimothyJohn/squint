@@ -4,8 +4,13 @@
 usage: esp-view.py PORT [http-port]
 
 Keeps the serial port open, keeps the newest JPEG the board sends, and serves
-it on the LAN: `/` (a page that reloads the picture), `/frame.jpg` (the newest
-frame) and `/status` (JSON). For aiming and focusing the camera from another
+it on the LAN: `/` (a page that reloads the picture; click it for native
+pixels), `/frame.jpg` (the newest frame) and `/status` (JSON).
+
+The page shows each frame's size in kB as a focus meter. The board compresses
+every frame at the same JPEG quality, so a sharper picture of the same scene
+is a bigger file: turn the lens, or move the camera, toward the larger number.
+It compares frames of one scene only; a busier scene is bigger too. For aiming and focusing the camera from another
 machine when the board has no Wi-Fi credentials. Stdlib only. No auth: a dev
 tool for the local network. Ctrl-C stops it.
 """
@@ -21,14 +26,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MAGIC = b"SQFRAME "
 PAGE = b"""<!doctype html><meta charset=utf-8><title>squint: ESP32 camera</title>
 <body style="margin:0;background:#111;color:#ccc;font:14px sans-serif">
+<p style="margin:8px"><b id=k style="font-size:28px;color:#fff">-</b> kB, best <span id=b>-</span>
+ <a href="#" id=r style="color:#8cf">reset</a> &nbsp; bigger = sharper (same scene). Click the picture for native pixels.</p>
 <p style="margin:8px" id=s>waiting for a frame</p>
-<img id=i style="max-width:100%;display:block">
+<div id=w style="overflow:auto"><img id=i style="max-width:100%;display:block;cursor:zoom-in"></div>
 <script>
+let best = 0;
+const img = document.getElementById('i');
+img.onclick = () => {
+  const fit = img.style.maxWidth !== 'none';
+  img.style.maxWidth = fit ? 'none' : '100%';
+  img.style.cursor = fit ? 'zoom-out' : 'zoom-in';
+};
+document.getElementById('r').onclick = (e) => { e.preventDefault(); best = 0; };
 async function tick() {
   try {
     const st = await (await fetch('/status', {cache: 'no-store'})).json();
     if (st.frames) {
-      document.getElementById('i').src = '/frame.jpg?' + st.frames;
+      img.src = '/frame.jpg?' + st.frames;
+      const kb = st.bytes / 1024;
+      best = Math.max(best, kb);
+      document.getElementById('k').textContent = kb.toFixed(0);
+      document.getElementById('b').textContent = best.toFixed(0);
       document.getElementById('s').textContent =
         st.width + 'x' + st.height + ', sensor 0x' + st.sensor + ', frame ' + st.frames +
         ', ' + st.age_s.toFixed(1) + ' s old' + (st.age_s > 5 ? ' (stale: is the board sending?)' : '');
@@ -44,13 +63,13 @@ class Latest:
     def __init__(self):
         self.lock = threading.Lock()
         self.jpeg = b""
-        self.meta = {"frames": 0, "width": 0, "height": 0, "sensor": "", "at": 0.0}
+        self.meta = {"frames": 0, "width": 0, "height": 0, "sensor": "", "bytes": 0, "at": 0.0}
 
     def put(self, jpeg, width, height, sensor):
         with self.lock:
             self.jpeg = jpeg
             self.meta = {"frames": self.meta["frames"] + 1, "width": width, "height": height,
-                         "sensor": sensor, "at": time.monotonic()}
+                         "sensor": sensor, "bytes": len(jpeg), "at": time.monotonic()}
 
     def get(self):
         with self.lock:
